@@ -5,7 +5,8 @@ namespace TwdHotseat.Core.Native;
 public sealed record DriverStatusReport(
     bool ViGEmBusInstalled,
     bool HidHideInstalled,
-    string? HidHideCliPath)
+    string? HidHideCliPath,
+    string? HidHideClientPath)
 {
     public bool AllReady => ViGEmBusInstalled && HidHideInstalled;
 }
@@ -18,6 +19,12 @@ public static class DriverDetector
         @"C:\Program Files\Nefarius Software Solutions\HidHide\HidHideCLI.exe"
     ];
 
+    private static readonly string[] HidHideClientCandidates =
+    [
+        @"C:\Program Files\Nefarius Software Solutions\HidHide\x64\HidHideClient.exe",
+        @"C:\Program Files\Nefarius Software Solutions\HidHide\HidHideClient.exe"
+    ];
+
     public static DriverStatusReport Detect()
     {
         bool vigem = ServiceExists("ViGEmBus")
@@ -27,8 +34,9 @@ public static class DriverDetector
                        || Directory.Exists(@"C:\Program Files\Nefarius Software Solutions\HidHide");
 
         string? cliPath = HidHideCliCandidates.FirstOrDefault(File.Exists);
+        string? clientPath = HidHideClientCandidates.FirstOrDefault(File.Exists);
 
-        return new DriverStatusReport(vigem, hidHide, cliPath);
+        return new DriverStatusReport(vigem, hidHide, cliPath, clientPath);
     }
 
     private static bool ServiceExists(string serviceName)

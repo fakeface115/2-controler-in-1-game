@@ -131,6 +131,11 @@ public sealed class ProfileStore
         cfg.P1Remap ??= new GamepadRemapConfig();
         cfg.P2Remap ??= new GamepadRemapConfig();
         cfg.SplitLayout ??= new SplitLayoutConfig();
+        cfg.ExtraControllers ??= [];
+        foreach (var extra in cfg.ExtraControllers)
+        {
+            extra.Remap ??= new GamepadRemapConfig();
+        }
         if (cfg.VoteSlots is null || cfg.VoteSlots.Count != 4)
         {
             cfg.VoteSlots = HotseatConfig.CreateDefaultVoteSlots();

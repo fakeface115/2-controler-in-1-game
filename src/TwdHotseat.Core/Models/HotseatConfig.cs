@@ -6,6 +6,19 @@ public sealed class HotseatConfig
 
     public int P1Slot { get; set; } = 0;
     public int P2Slot { get; set; } = 1;
+    public string P1Name { get; set; } = "P1(Xbox)";
+    public string P2Name { get; set; } = "P2(通用)";
+
+    /// <summary>
+    /// Additional XInput controllers (e.g. P3 on slot 2) for 3+ player voting.
+    /// </summary>
+    public List<ExtraControllerConfig> ExtraControllers { get; set; } = [];
+
+    /// <summary>
+    /// Enables local LAN web server so extra players can vote from their phone browsers.
+    /// </summary>
+    public bool EnableWebVoting { get; set; } = true;
+    public int WebVotePort { get; set; } = 17890;
 
     public PlayMode InitialMode { get; set; } = PlayMode.TurnBased;
     public bool SwapModeBHalves { get; set; } = false;

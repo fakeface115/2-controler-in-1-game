@@ -115,3 +115,13 @@ public sealed class VoteSlotBinding
     public GamepadButtons InputButton { get; set; } = GamepadButtons.A;
     public GamepadButtons OutputButton { get; set; } = GamepadButtons.A;
 }
+
+public sealed class ExtraControllerConfig
+{
+    public string Id { get; set; } = "P3";
+    public string DisplayName { get; set; } = "玩家 3";
+    public bool Enabled { get; set; }
+    public int XInputSlot { get; set; } = 2;
+    public GamepadRemapConfig Remap { get; set; } = new();
+}
+

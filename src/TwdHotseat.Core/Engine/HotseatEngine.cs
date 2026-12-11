@@ -14,24 +14,54 @@ public sealed record EngineStepResult(
 
 /// <summary>
 /// Deterministic state machine managing Turn-Based exploration, QTE Mode B split control,
-/// custom remapping, Blind Voting with tie-breaking, and tactile handoff feedback.
+/// custom remapping, N-player Blind Voting (controllers + web voters), and tactile handoff feedback.
 /// </summary>
 public sealed class HotseatEngine
 {
+    private sealed class WebVoterState
+    {
+        public string VoterId { get; }
+        public string DisplayName { get; set; }
+        public int JoinOrder { get; }
+        public DateTimeOffset LastSeenUtc { get; set; }
+
+        public WebVoterState(string voterId, string displayName, int joinOrder, DateTimeOffset lastSeenUtc)
+        {
+            VoterId = voterId;
+            DisplayName = displayName;
+            JoinOrder = joinOrder;
+            LastSeenUtc = lastSeenUtc;
+        }
+    }
+
+    private sealed class ControllerTriggerTracker
+    {
+        public GamepadState PrevState;
+        public int SingleVoteHoldMs;
+        public bool SingleVoteSuppressed;
+    }
+
     private readonly Func<int, int> _randomNext;
+    private readonly Func<DateTimeOffset> _utcNow;
 
     private HotseatConfig _config;
     private PlayMode _mode;
     private PlayerId _activeCaptain = PlayerId.P1;
     private bool _modeBHalvesSwapped;
-    private PlayerId _nextTieBreaker = PlayerId.P1;
+    private int _tieBreakerRotationIndex;
 
     private VotePhase _votePhase = VotePhase.Idle;
     private VoteChoice? _p1Vote;
     private VoteChoice? _p2Vote;
+    private readonly Dictionary<string, VoteChoice> _extraVotes = [];
+    private readonly Dictionary<string, VoteChoice> _webVotes = [];
+    private readonly Dictionary<string, WebVoterState> _webVoters = [];
+    private int _nextWebJoinOrder;
+
     private VoteChoice? _winningChoice;
     private bool _wasTie;
     private PlayerId? _tieResolvedBy;
+    private string? _tieResolvedByName;
     private bool _focusStolenForVote;
     private int _phaseElapsedMs;
 
@@ -43,17 +73,18 @@ public sealed class HotseatEngine
     private int _p1HandoffBuzzMs;
     private int _p2HandoffBuzzMs;
 
-    private GamepadState _prevP1;
-    private GamepadState _prevP2;
-    private bool _p1SingleVoteComboSuppressed;
-    private bool _p2SingleVoteComboSuppressed;
-    private int _p1SingleVoteHoldMs;
-    private int _p2SingleVoteHoldMs;
+    private readonly ControllerTriggerTracker _p1Tracker = new();
+    private readonly ControllerTriggerTracker _p2Tracker = new();
+    private readonly Dictionary<string, ControllerTriggerTracker> _extraTrackers = [];
 
-    public HotseatEngine(HotseatConfig config, Func<int, int>? randomNext = null)
+    public HotseatEngine(
+        HotseatConfig config,
+        Func<int, int>? randomNext = null,
+        Func<DateTimeOffset>? utcNow = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _randomNext = randomNext ?? Random.Shared.Next;
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _mode = config.InitialMode;
         _modeBHalvesSwapped = config.SwapModeBHalves;
         RefreshDefaultStatus();
@@ -100,6 +131,59 @@ public sealed class HotseatEngine
         RefreshDefaultStatus();
     }
 
+    public void RegisterWebVoter(string voterId, string displayName)
+    {
+        if (string.IsNullOrWhiteSpace(voterId)) return;
+        string cleanName = string.IsNullOrWhiteSpace(displayName) ? "手机玩家" : displayName.Trim();
+        var now = _utcNow();
+
+        if (_webVoters.TryGetValue(voterId, out var existing))
+        {
+            existing.DisplayName = cleanName;
+            existing.LastSeenUtc = now;
+        }
+        else
+        {
+            _webVoters[voterId] = new WebVoterState(voterId, cleanName, _nextWebJoinOrder++, now);
+        }
+    }
+
+    public void ClearWebVoters()
+    {
+        _webVoters.Clear();
+        _webVotes.Clear();
+    }
+
+    public FocusAction SubmitExternalVote(string voterId, string displayName, VoteChoice choice)
+    {
+        RegisterWebVoter(voterId, displayName);
+        if (_votePhase != VotePhase.Voting)
+            return FocusAction.None;
+
+        if (!_webVotes.ContainsKey(voterId))
+        {
+            _webVotes[voterId] = choice;
+        }
+
+        if (AllExpectedVotersVoted())
+        {
+            return FinalizeVoteRound();
+        }
+
+        return FocusAction.None;
+    }
+
+    public FocusAction ForceResolveCurrentVote()
+    {
+        if (_votePhase != VotePhase.Voting)
+            return FocusAction.None;
+
+        if (GetTotalCastVotes() == 0)
+            return CancelBlindVote();
+
+        return FinalizeVoteRound();
+    }
+
     public FocusAction ToggleBlindVote()
     {
         if (_votePhase == VotePhase.Voting)
@@ -116,9 +200,12 @@ public sealed class HotseatEngine
         _votePhase = VotePhase.Voting;
         _p1Vote = null;
         _p2Vote = null;
+        _extraVotes.Clear();
+        _webVotes.Clear();
         _winningChoice = null;
         _wasTie = false;
         _tieResolvedBy = null;
+        _tieResolvedByName = null;
         _phaseElapsedMs = 0;
         _statusMessage = $"盲投进行中：请按 {FormatVotePrompt()}";
 
@@ -140,6 +227,8 @@ public sealed class HotseatEngine
         _votePhase = VotePhase.Idle;
         _p1Vote = null;
         _p2Vote = null;
+        _extraVotes.Clear();
+        _webVotes.Clear();
         _phaseElapsedMs = 0;
         RefreshDefaultStatus();
 
@@ -152,7 +241,11 @@ public sealed class HotseatEngine
         return FocusAction.None;
     }
 
-    public EngineStepResult Step(GamepadState rawP1, GamepadState rawP2, int elapsedMs)
+    public EngineStepResult Step(
+        GamepadState rawP1,
+        GamepadState rawP2,
+        int elapsedMs,
+        IReadOnlyDictionary<string, GamepadState>? extraRawStates = null)
     {
         if (elapsedMs < 0) elapsedMs = 0;
 
@@ -160,10 +253,19 @@ public sealed class HotseatEngine
         var p1 = InputCombiner.ApplyRemap(rawP1, _config.P1Remap);
         var p2 = InputCombiner.ApplyRemap(rawP2, _config.P2Remap);
 
+        var mappedExtras = new Dictionary<string, GamepadState>();
+        foreach (var extra in _config.ExtraControllers)
+        {
+            if (!extra.Enabled) continue;
+            GamepadState rawExtra = GamepadState.Neutral;
+            extraRawStates?.TryGetValue(extra.Id, out rawExtra);
+            mappedExtras[extra.Id] = InputCombiner.ApplyRemap(rawExtra, extra.Remap);
+        }
+
         var pendingFocus = FocusAction.None;
 
-        // 1. Handle controller combos / triggers (edge-detected)
-        pendingFocus = CombineFocus(pendingFocus, ProcessControllerTriggers(p1, p2, elapsedMs));
+        // 1. Handle controller combos / triggers (edge-detected) across all connected players
+        pendingFocus = CombineFocus(pendingFocus, ProcessControllerTriggers(p1, p2, mappedExtras, elapsedMs));
 
         // 2. Update handoff tactile buzz timers
         _p1HandoffBuzzMs = Math.Max(0, _p1HandoffBuzzMs - elapsedMs);
@@ -175,7 +277,7 @@ public sealed class HotseatEngine
         {
             case VotePhase.Voting:
                 output = GamepadState.Neutral;
-                pendingFocus = CombineFocus(pendingFocus, StepVoting(p1, p2, elapsedMs));
+                pendingFocus = CombineFocus(pendingFocus, StepVoting(p1, p2, mappedExtras, elapsedMs));
                 break;
 
             case VotePhase.RestoringFocus:
@@ -230,8 +332,12 @@ public sealed class HotseatEngine
             output = output.WithButton(voteCombo, false);
         }
 
-        _prevP1 = p1;
-        _prevP2 = p2;
+        _p1Tracker.PrevState = p1;
+        _p2Tracker.PrevState = p2;
+        foreach (var (id, st) in mappedExtras)
+        {
+            GetExtraTracker(id).PrevState = st;
+        }
 
         RumbleState? p1Override = _p1HandoffBuzzMs > 0 ? new RumbleState(145, 95) : null;
         RumbleState? p2Override = _p2HandoffBuzzMs > 0 ? new RumbleState(145, 95) : null;
@@ -251,15 +357,26 @@ public sealed class HotseatEngine
             Snapshot: CreateSnapshot());
     }
 
-    private FocusAction ProcessControllerTriggers(GamepadState p1, GamepadState p2, int elapsedMs)
+    private FocusAction ProcessControllerTriggers(
+        GamepadState p1,
+        GamepadState p2,
+        Dictionary<string, GamepadState> mappedExtras,
+        int elapsedMs)
     {
         var focus = FocusAction.None;
         var switchCombo = _config.SwitchTurnCombo;
         var modeCombo = _config.ModeToggleCombo;
         var voteCombo = GetEffectiveVoteTriggerCombo();
 
-        bool switchTriggered = IsComboRising(p1, _prevP1, switchCombo) || IsComboRising(p2, _prevP2, switchCombo);
-        bool modeTriggered = IsComboRising(p1, _prevP1, modeCombo) || IsComboRising(p2, _prevP2, modeCombo);
+        bool switchTriggered =
+            IsComboRising(p1, _p1Tracker.PrevState, switchCombo) ||
+            IsComboRising(p2, _p2Tracker.PrevState, switchCombo) ||
+            mappedExtras.Any(kv => IsComboRising(kv.Value, GetExtraTracker(kv.Key).PrevState, switchCombo));
+
+        bool modeTriggered =
+            IsComboRising(p1, _p1Tracker.PrevState, modeCombo) ||
+            IsComboRising(p2, _p2Tracker.PrevState, modeCombo) ||
+            mappedExtras.Any(kv => IsComboRising(kv.Value, GetExtraTracker(kv.Key).PrevState, modeCombo));
 
         if (switchTriggered && _votePhase is VotePhase.Idle or VotePhase.Revealing)
         {
@@ -276,36 +393,53 @@ public sealed class HotseatEngine
 
         if (IsSingleButton(voteCombo))
         {
-            // Trigger on quick release if not part of another held combo (e.g. Start+Back)
-            if (StepSingleButtonTrigger(p1, _prevP1, voteCombo, switchCombo, modeCombo, elapsedMs, ref _p1SingleVoteHoldMs, ref _p1SingleVoteComboSuppressed) ||
-                StepSingleButtonTrigger(p2, _prevP2, voteCombo, switchCombo, modeCombo, elapsedMs, ref _p2SingleVoteHoldMs, ref _p2SingleVoteComboSuppressed))
+            bool fired =
+                StepSingleButtonTrigger(p1, _p1Tracker, voteCombo, switchCombo, modeCombo, elapsedMs) ||
+                StepSingleButtonTrigger(p2, _p2Tracker, voteCombo, switchCombo, modeCombo, elapsedMs);
+
+            foreach (var (id, st) in mappedExtras)
             {
-                focus = CombineFocus(focus, ToggleBlindVote());
+                if (StepSingleButtonTrigger(st, GetExtraTracker(id), voteCombo, switchCombo, modeCombo, elapsedMs))
+                    fired = true;
             }
+
+            if (fired)
+                focus = CombineFocus(focus, ToggleBlindVote());
         }
         else
         {
-            if (IsComboRising(p1, _prevP1, voteCombo) || IsComboRising(p2, _prevP2, voteCombo))
-            {
+            bool comboFired =
+                IsComboRising(p1, _p1Tracker.PrevState, voteCombo) ||
+                IsComboRising(p2, _p2Tracker.PrevState, voteCombo) ||
+                mappedExtras.Any(kv => IsComboRising(kv.Value, GetExtraTracker(kv.Key).PrevState, voteCombo));
+
+            if (comboFired)
                 focus = CombineFocus(focus, ToggleBlindVote());
-            }
         }
 
         return focus;
     }
 
+    private ControllerTriggerTracker GetExtraTracker(string id)
+    {
+        if (!_extraTrackers.TryGetValue(id, out var tracker))
+        {
+            tracker = new ControllerTriggerTracker();
+            _extraTrackers[id] = tracker;
+        }
+        return tracker;
+    }
+
     private static bool StepSingleButtonTrigger(
         GamepadState current,
-        GamepadState prev,
+        ControllerTriggerTracker tracker,
         GamepadButtons triggerBtn,
         GamepadButtons switchCombo,
         GamepadButtons modeCombo,
-        int elapsedMs,
-        ref int holdMs,
-        ref bool suppressed)
+        int elapsedMs)
     {
         bool heldNow = current.HasButton(triggerBtn);
-        bool heldPrev = prev.HasButton(triggerBtn);
+        bool heldPrev = tracker.PrevState.HasButton(triggerBtn);
 
         bool otherComboHeld =
             (switchCombo != GamepadButtons.None && switchCombo != triggerBtn && (switchCombo & triggerBtn) != 0 && current.HasButton(switchCombo)) ||
@@ -314,21 +448,21 @@ public sealed class HotseatEngine
 
         if (heldNow)
         {
-            holdMs += elapsedMs;
-            if (otherComboHeld) suppressed = true;
+            tracker.SingleVoteHoldMs += elapsedMs;
+            if (otherComboHeld) tracker.SingleVoteSuppressed = true;
             return false;
         }
 
         if (heldPrev)
         {
-            bool fire = !suppressed && holdMs <= 650;
-            holdMs = 0;
-            suppressed = false;
+            bool fire = !tracker.SingleVoteSuppressed && tracker.SingleVoteHoldMs <= 650;
+            tracker.SingleVoteHoldMs = 0;
+            tracker.SingleVoteSuppressed = false;
             return fire;
         }
 
-        holdMs = 0;
-        suppressed = false;
+        tracker.SingleVoteHoldMs = 0;
+        tracker.SingleVoteSuppressed = false;
         return false;
     }
 
@@ -351,13 +485,17 @@ public sealed class HotseatEngine
         return mask != GamepadButtons.None && BitOperations.PopCount((uint)mask) == 1;
     }
 
-    private FocusAction StepVoting(GamepadState p1, GamepadState p2, int elapsedMs)
+    private FocusAction StepVoting(
+        GamepadState p1,
+        GamepadState p2,
+        Dictionary<string, GamepadState> mappedExtras,
+        int elapsedMs)
     {
         _phaseElapsedMs += elapsedMs;
 
         if (!_p1Vote.HasValue)
         {
-            var c1 = DetectRisingVoteChoice(p1, _prevP1);
+            var c1 = DetectRisingVoteChoice(p1, _p1Tracker.PrevState);
             if (c1.HasValue)
             {
                 _p1Vote = c1;
@@ -367,7 +505,7 @@ public sealed class HotseatEngine
 
         if (!_p2Vote.HasValue)
         {
-            var c2 = DetectRisingVoteChoice(p2, _prevP2);
+            var c2 = DetectRisingVoteChoice(p2, _p2Tracker.PrevState);
             if (c2.HasValue)
             {
                 _p2Vote = c2;
@@ -375,15 +513,28 @@ public sealed class HotseatEngine
             }
         }
 
-        bool timedOut = _config.VoteTimeoutMs > 0 && _phaseElapsedMs >= _config.VoteTimeoutMs;
-        bool bothVoted = _p1Vote.HasValue && _p2Vote.HasValue;
+        foreach (var (id, st) in mappedExtras)
+        {
+            if (_extraVotes.ContainsKey(id)) continue;
+            var ce = DetectRisingVoteChoice(st, GetExtraTracker(id).PrevState);
+            if (ce.HasValue)
+            {
+                _extraVotes[id] = ce.Value;
+            }
+        }
 
-        if (!bothVoted && !timedOut)
+        bool timedOut = _config.VoteTimeoutMs > 0 && _phaseElapsedMs >= _config.VoteTimeoutMs;
+        if (!AllExpectedVotersVoted() && !timedOut)
             return FocusAction.None;
 
-        if (!_p1Vote.HasValue && !_p2Vote.HasValue)
+        if (GetTotalCastVotes() == 0)
             return CancelBlindVote();
 
+        return FinalizeVoteRound();
+    }
+
+    private FocusAction FinalizeVoteRound()
+    {
         ResolveVoteWinner();
         _completedVotes++;
         _votesSinceRotate++;
@@ -401,56 +552,177 @@ public sealed class HotseatEngine
         return FocusAction.None;
     }
 
-    private void ResolveVoteWinner()
+    private int GetTotalCastVotes()
     {
-        if (_p1Vote.HasValue && !_p2Vote.HasValue)
-        {
-            _winningChoice = _p1Vote.Value;
-            _wasTie = false;
-            _tieResolvedBy = null;
-            _statusMessage = $"仅 P1 投票 -> 执行 [{FormatSlotOutput(_winningChoice.Value)}]";
-            return;
-        }
-
-        if (_p2Vote.HasValue && !_p1Vote.HasValue)
-        {
-            _winningChoice = _p2Vote.Value;
-            _wasTie = false;
-            _tieResolvedBy = null;
-            _statusMessage = $"仅 P2 投票 -> 执行 [{FormatSlotOutput(_winningChoice.Value)}]";
-            return;
-        }
-
-        var v1 = _p1Vote!.Value;
-        var v2 = _p2Vote!.Value;
-
-        if (v1 == v2)
-        {
-            _winningChoice = v1;
-            _wasTie = false;
-            _tieResolvedBy = null;
-            _statusMessage = $"一致选择 [{FormatSlotOutput(v1)}]!";
-            return;
-        }
-
-        _wasTie = true;
-        PlayerId winner = _config.TieBreaker switch
-        {
-            TieBreakerRule.ActiveCaptain => _activeCaptain,
-            TieBreakerRule.Random => _randomNext(2) == 0 ? PlayerId.P1 : PlayerId.P2,
-            _ => FlipNextTieBreaker()
-        };
-
-        _tieResolvedBy = winner;
-        _winningChoice = winner == PlayerId.P1 ? v1 : v2;
-        _statusMessage = $"平票 (P1:{FormatSlotOutput(v1)} vs P2:{FormatSlotOutput(v2)}) -> {winner} 拍板 [{FormatSlotOutput(_winningChoice.Value)}]!";
+        int count = (_p1Vote.HasValue ? 1 : 0) + (_p2Vote.HasValue ? 1 : 0);
+        count += _extraVotes.Count + _webVotes.Count;
+        return count;
     }
 
-    private PlayerId FlipNextTieBreaker()
+    private bool AllExpectedVotersVoted()
     {
-        var winner = _nextTieBreaker;
-        _nextTieBreaker = _nextTieBreaker == PlayerId.P1 ? PlayerId.P2 : PlayerId.P1;
-        return winner;
+        if (!_p1Vote.HasValue || !_p2Vote.HasValue)
+            return false;
+
+        foreach (var extra in _config.ExtraControllers)
+        {
+            if (extra.Enabled && !_extraVotes.ContainsKey(extra.Id))
+                return false;
+        }
+
+        foreach (var webId in _webVoters.Keys)
+        {
+            if (!_webVotes.ContainsKey(webId))
+                return false;
+        }
+
+        return true;
+    }
+
+    private void ResolveVoteWinner()
+    {
+        var participants = BuildVoterStatusList();
+        var castVoters = participants.Where(v => v.HasVoted && v.Choice.HasValue).ToList();
+
+        if (castVoters.Count == 1)
+        {
+            var only = castVoters[0];
+            _winningChoice = only.Choice!.Value;
+            _wasTie = false;
+            _tieResolvedBy = null;
+            _tieResolvedByName = null;
+            _statusMessage = $"仅 {only.DisplayName} 投票 -> 执行 [{FormatSlotOutput(_winningChoice.Value)}]";
+            return;
+        }
+
+        var counts = new Dictionary<VoteChoice, int>();
+        foreach (var v in castVoters)
+        {
+            var c = v.Choice!.Value;
+            counts[c] = counts.GetValueOrDefault(c) + 1;
+        }
+
+        int maxVotes = counts.Values.Max();
+        var topChoices = counts.Where(kv => kv.Value == maxVotes).Select(kv => kv.Key).ToList();
+
+        if (topChoices.Count == 1)
+        {
+            _winningChoice = topChoices[0];
+            _wasTie = false;
+            _tieResolvedBy = null;
+            _tieResolvedByName = null;
+
+            bool unanimous = counts.Count == 1;
+            _statusMessage = unanimous
+                ? $"一致选择 [{FormatSlotOutput(_winningChoice.Value)}]!"
+                : $"多数胜出 [{FormatSlotOutput(_winningChoice.Value)}] ({maxVotes}/{castVoters.Count} 票)!";
+            return;
+        }
+
+        // Tie between 2+ choices
+        _wasTie = true;
+        var topSet = topChoices.ToHashSet();
+
+        if (_config.TieBreaker == TieBreakerRule.Random)
+        {
+            int idx = _randomNext(topChoices.Count);
+            _winningChoice = topChoices[idx];
+            var matchingVoter = castVoters.FirstOrDefault(v => v.Choice == _winningChoice);
+            _tieResolvedBy = ToPlayerIdOrNull(matchingVoter?.VoterId);
+            _tieResolvedByName = "随机抽取";
+            _statusMessage = $"平票 ({FormatVoteSummary(castVoters)}) -> 随机选中 [{FormatSlotOutput(_winningChoice.Value)}]!";
+            return;
+        }
+
+        if (_config.TieBreaker == TieBreakerRule.ActiveCaptain)
+        {
+            string captainId = _activeCaptain == PlayerId.P1 ? "P1" : "P2";
+            var captainVote = castVoters.FirstOrDefault(v => v.VoterId == captainId && topSet.Contains(v.Choice!.Value));
+            if (captainVote is not null)
+            {
+                _winningChoice = captainVote.Choice!.Value;
+                _tieResolvedBy = _activeCaptain;
+                _tieResolvedByName = captainVote.DisplayName;
+                _statusMessage = $"平票 -> 主控 {captainVote.DisplayName} 拍板 [{FormatSlotOutput(_winningChoice.Value)}]!";
+                return;
+            }
+        }
+
+        // Alternating rotation across participants who voted for one of the tied choices
+        int n = participants.Count;
+        int start = n > 0 ? (_tieBreakerRotationIndex % n) : 0;
+        VoterStatus? resolver = null;
+        int resolverIndex = start;
+
+        for (int offset = 0; offset < n; offset++)
+        {
+            int idx = (start + offset) % n;
+            var candidate = participants[idx];
+            if (candidate.HasVoted && candidate.Choice.HasValue && topSet.Contains(candidate.Choice.Value))
+            {
+                resolver = candidate;
+                resolverIndex = idx;
+                break;
+            }
+        }
+
+        resolver ??= castVoters[0];
+        _winningChoice = resolver.Choice!.Value;
+        _tieResolvedBy = ToPlayerIdOrNull(resolver.VoterId);
+        _tieResolvedByName = resolver.DisplayName;
+        _tieBreakerRotationIndex = n > 0 ? (resolverIndex + 1) % n : 0;
+
+        _statusMessage = $"平票 ({FormatVoteSummary(castVoters)}) -> {resolver.DisplayName} 拍板 [{FormatSlotOutput(_winningChoice.Value)}]!";
+    }
+
+    private static string FormatVoteSummary(List<VoterStatus> castVoters)
+    {
+        return string.Join(" vs ", castVoters.Take(4).Select(v => $"{v.VoterId}:{v.Choice}"));
+    }
+
+    private static PlayerId? ToPlayerIdOrNull(string? voterId) => voterId switch
+    {
+        "P1" => PlayerId.P1,
+        "P2" => PlayerId.P2,
+        _ => null
+    };
+
+    private List<VoterStatus> BuildVoterStatusList()
+    {
+        var list = new List<VoterStatus>
+        {
+            new("P1", string.IsNullOrWhiteSpace(_config.P1Name) ? "P1" : _config.P1Name, false, _p1Vote.HasValue, _p1Vote, true),
+            new("P2", string.IsNullOrWhiteSpace(_config.P2Name) ? "P2" : _config.P2Name, false, _p2Vote.HasValue, _p2Vote, true)
+        };
+
+        foreach (var extra in _config.ExtraControllers)
+        {
+            if (!extra.Enabled) continue;
+            bool voted = _extraVotes.TryGetValue(extra.Id, out var c);
+            list.Add(new VoterStatus(
+                extra.Id,
+                string.IsNullOrWhiteSpace(extra.DisplayName) ? extra.Id : extra.DisplayName,
+                IsWebVoter: false,
+                HasVoted: voted,
+                Choice: voted ? c : null,
+                IsConnected: true));
+        }
+
+        var now = _utcNow();
+        foreach (var web in _webVoters.Values.OrderBy(w => w.JoinOrder))
+        {
+            bool voted = _webVotes.TryGetValue(web.VoterId, out var c);
+            bool recent = (now - web.LastSeenUtc).TotalSeconds <= 120;
+            list.Add(new VoterStatus(
+                web.VoterId,
+                web.DisplayName,
+                IsWebVoter: true,
+                HasVoted: voted,
+                Choice: voted ? c : null,
+                IsConnected: recent));
+        }
+
+        return list;
     }
 
     private VoteChoice? DetectRisingVoteChoice(GamepadState current, GamepadState previous)
@@ -550,6 +822,12 @@ public sealed class HotseatEngine
 
     public HotseatSnapshot CreateSnapshot()
     {
+        var voters = BuildVoterStatusList();
+        int nextIdx = voters.Count > 0 ? (_tieBreakerRotationIndex % voters.Count) : 0;
+        var nextVoter = voters.Count > 0 ? voters[nextIdx] : null;
+        var nextTieBreakerEnum = nextVoter?.VoterId == "P2" ? PlayerId.P2 : PlayerId.P1;
+        string nextTieBreakerName = nextVoter?.DisplayName ?? nextTieBreakerEnum.ToString();
+
         int untilRotate = _config.AutoRotateEveryNVotes > 0
             ? Math.Max(0, _config.AutoRotateEveryNVotes - _votesSinceRotate)
             : 0;
@@ -558,7 +836,7 @@ public sealed class HotseatEngine
             Mode: _mode,
             ActiveCaptain: _activeCaptain,
             ModeBHalvesSwapped: _modeBHalvesSwapped,
-            NextTieBreaker: _nextTieBreaker,
+            NextTieBreaker: nextTieBreakerEnum,
             VotePhase: _votePhase,
             P1Vote: _p1Vote,
             P2Vote: _p2Vote,
@@ -568,6 +846,9 @@ public sealed class HotseatEngine
             CompletedVotes: _completedVotes,
             VotesUntilRotate: untilRotate,
             StatusMessage: _statusMessage,
-            FocusFrozen: _focusStolenForVote);
+            FocusFrozen: _focusStolenForVote,
+            Voters: voters,
+            NextTieBreakerName: nextTieBreakerName,
+            TieResolvedByName: _tieResolvedByName);
     }
 }

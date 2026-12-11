@@ -2,6 +2,7 @@ using System.Diagnostics;
 using TwdHotseat.Core.Engine;
 using TwdHotseat.Core.Models;
 using TwdHotseat.Core.Native;
+using TwdHotseat.Core.Web;
 
 namespace TwdHotseat.App.Services;
 
@@ -11,14 +12,17 @@ public sealed record LiveTelemetry(
     GamepadState P1Raw,
     GamepadState P2Raw,
     GamepadState VirtualOutput,
-    HotseatSnapshot Snapshot);
+    HotseatSnapshot Snapshot,
+    IReadOnlyDictionary<string, GamepadState> ExtraRawStates,
+    string WebServerText);
 
 /// <summary>
 /// Runs the 125 Hz background loop reading XInput controllers, stepping HotseatEngine,
-/// submitting virtual controller reports, and forwarding rumble & focus actions.
+/// running optional LAN WebVoteServer, submitting virtual controller reports, and forwarding rumble & focus.
 /// </summary>
 public sealed class HotseatRunner : IDisposable
 {
+    private const int VkF6 = 0x75;
     private const int VkF7 = 0x76;
     private const int VkF8 = 0x77;
     private const int VkF9 = 0x78;
@@ -28,6 +32,7 @@ public sealed class HotseatRunner : IDisposable
     private readonly IVirtualGamepadSink _sink;
     private readonly HotseatEngine _engine;
     private readonly WindowFocusManager _focusManager = new();
+    private readonly WebVoteServer _webServer;
     private readonly object _engineLock = new();
     private readonly object _rumbleLock = new();
 
@@ -35,7 +40,8 @@ public sealed class HotseatRunner : IDisposable
     private Task? _loopTask;
 
     private RumbleState _latestGameRumble = RumbleState.Zero;
-    private bool _prevF7, _prevF8, _prevF9, _prevF10;
+    private string _webServerStatus = "局域网网页投票未开启";
+    private bool _prevF6, _prevF7, _prevF8, _prevF9, _prevF10;
 
     public event Action<LiveTelemetry>? TelemetryUpdated;
     public event Action<FocusAction>? FocusActionRequested;
@@ -43,6 +49,8 @@ public sealed class HotseatRunner : IDisposable
 
     public bool IsRunning => _loopTask is not null && !_loopTask.IsCompleted;
     public IVirtualGamepadSink Sink => _sink;
+    public string WebServerStatus => _webServerStatus;
+    public int WebBoundPort => _webServer.BoundPort;
 
     public HotseatRunner(IControllerReader reader, IVirtualGamepadSink sink, HotseatConfig config)
     {
@@ -54,17 +62,40 @@ public sealed class HotseatRunner : IDisposable
         {
             lock (_rumbleLock) { _latestGameRumble = rumble; }
         };
+
+        _webServer = new WebVoteServer(
+            getState: BuildWebPayload,
+            onRegisterVoter: (id, name) =>
+            {
+                lock (_engineLock) { _engine.RegisterWebVoter(id, name); }
+            },
+            onVoteSubmitted: (id, name, choice) =>
+            {
+                FocusAction action;
+                lock (_engineLock)
+                {
+                    action = _engine.SubmitExternalVote(id, name, choice);
+                }
+                if (action != FocusAction.None)
+                {
+                    FocusActionRequested?.Invoke(action);
+                }
+            });
     }
 
     public void Start()
     {
         if (IsRunning) return;
+        SyncWebServerState();
         _cts = new CancellationTokenSource();
         _loopTask = Task.Run(() => RunLoopAsync(_cts.Token));
     }
 
     public void Stop()
     {
+        _webServer.Stop();
+        _webServerStatus = "局域网网页投票已停止";
+
         if (_cts is null) return;
         _cts.Cancel();
         try { _loopTask?.Wait(500); } catch { }
@@ -78,9 +109,18 @@ public sealed class HotseatRunner : IDisposable
 
     public void UpdateConfig(HotseatConfig config)
     {
+        bool needSyncWeb;
         lock (_engineLock)
         {
+            bool prevWeb = _engine.Config.EnableWebVoting;
+            int prevPort = _engine.Config.WebVotePort;
             _engine.UpdateConfig(config);
+            needSyncWeb = IsRunning && (prevWeb != config.EnableWebVoting || prevPort != config.WebVotePort);
+        }
+
+        if (needSyncWeb)
+        {
+            SyncWebServerState();
         }
     }
 
@@ -114,6 +154,28 @@ public sealed class HotseatRunner : IDisposable
         }
     }
 
+    public void ForceResolveVote()
+    {
+        FocusAction action;
+        lock (_engineLock)
+        {
+            action = _engine.ForceResolveCurrentVote();
+        }
+
+        if (action != FocusAction.None)
+        {
+            FocusActionRequested?.Invoke(action);
+        }
+    }
+
+    public void ClearWebVoters()
+    {
+        lock (_engineLock)
+        {
+            _engine.ClearWebVoters();
+        }
+    }
+
     public void CaptureGameWindowBeforeFocusSteal(IReadOnlySet<IntPtr> ownHandles)
     {
         string hint;
@@ -134,6 +196,63 @@ public sealed class HotseatRunner : IDisposable
         _focusManager.FocusWindow(hwnd);
     }
 
+    private void SyncWebServerState()
+    {
+        bool enabled;
+        int port;
+        lock (_engineLock)
+        {
+            enabled = _engine.Config.EnableWebVoting;
+            port = _engine.Config.WebVotePort;
+        }
+
+        if (!enabled)
+        {
+            _webServer.Stop();
+            _webServerStatus = "局域网网页投票已关闭";
+            return;
+        }
+
+        try
+        {
+            _webServer.Start(port);
+            var urls = WebVoteServer.GetLanUrls(_webServer.BoundPort);
+            _webServerStatus = string.Join("  |  ", urls);
+        }
+        catch (Exception ex)
+        {
+            _webServerStatus = $"网页投票端口 {port} 启动失败: {ex.Message}";
+        }
+    }
+
+    private WebVoteStatePayload BuildWebPayload()
+    {
+        lock (_engineLock)
+        {
+            var snap = _engine.CreateSnapshot();
+            bool revealChoices = snap.VotePhase is VotePhase.RestoringFocus or VotePhase.PulsingChoice or VotePhase.Revealing;
+            var slots = _engine.Config.VoteSlots.Select(s => $"{s.Label} [{s.OutputButton}]").ToList();
+            string? winningLabel = snap.WinningChoice.HasValue
+                ? slots.ElementAtOrDefault((int)snap.WinningChoice.Value)
+                : null;
+
+            var voters = snap.Voters.Select(v => new WebVoterDto(
+                VoterId: v.VoterId,
+                DisplayName: v.DisplayName,
+                IsWebVoter: v.IsWebVoter,
+                HasVoted: v.HasVoted,
+                RevealedChoice: revealChoices && v.Choice.HasValue ? v.Choice.Value.ToString() : null)).ToList();
+
+            return new WebVoteStatePayload(
+                VotePhase: snap.VotePhase.ToString(),
+                StatusMessage: snap.StatusMessage,
+                NextTieBreakerName: snap.NextTieBreakerName,
+                WinningLabel: winningLabel,
+                SlotLabels: slots,
+                Voters: voters);
+        }
+    }
+
     private async Task RunLoopAsync(CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
@@ -149,19 +268,28 @@ public sealed class HotseatRunner : IDisposable
             PollGlobalHotkeys();
 
             int p1Slot, p2Slot;
+            List<ExtraControllerConfig> extras;
             lock (_engineLock)
             {
                 p1Slot = _engine.Config.P1Slot;
                 p2Slot = _engine.Config.P2Slot;
+                extras = _engine.Config.ExtraControllers.Where(e => e.Enabled).ToList();
             }
 
             bool p1Ok = _reader.TryGetState(p1Slot, out var p1State);
             bool p2Ok = _reader.TryGetState(p2Slot, out var p2State);
 
+            var extraStates = new Dictionary<string, GamepadState>();
+            foreach (var extra in extras)
+            {
+                _reader.TryGetState(extra.XInputSlot, out var exState);
+                extraStates[extra.Id] = exState;
+            }
+
             EngineStepResult result;
             lock (_engineLock)
             {
-                result = _engine.Step(p1State, p2State, elapsed);
+                result = _engine.Step(p1State, p2State, elapsed, extraStates);
             }
 
             _sink.Submit(result.VirtualOutput);
@@ -173,6 +301,7 @@ public sealed class HotseatRunner : IDisposable
 
             RumbleState gameRumble;
             lock (_rumbleLock) { gameRumble = _latestGameRumble; }
+
             var p1Rumble = result.P1OverrideRumble ?? (result.ForwardGameRumbleToP1 ? gameRumble : RumbleState.Zero);
             var p2Rumble = result.P2OverrideRumble ?? (result.ForwardGameRumbleToP2 ? gameRumble : RumbleState.Zero);
 
@@ -183,7 +312,7 @@ public sealed class HotseatRunner : IDisposable
             {
                 lastUiMs = nowMs;
                 TelemetryUpdated?.Invoke(new LiveTelemetry(
-                    p1Ok, p2Ok, p1State, p2State, result.VirtualOutput, result.Snapshot));
+                    p1Ok, p2Ok, p1State, p2State, result.VirtualOutput, result.Snapshot, extraStates, _webServerStatus));
             }
 
             try
@@ -199,10 +328,16 @@ public sealed class HotseatRunner : IDisposable
 
     private void PollGlobalHotkeys()
     {
+        bool f6 = WindowFocusManager.IsVirtualKeyDown(VkF6);
         bool f7 = WindowFocusManager.IsVirtualKeyDown(VkF7);
         bool f8 = WindowFocusManager.IsVirtualKeyDown(VkF8);
         bool f9 = WindowFocusManager.IsVirtualKeyDown(VkF9);
         bool f10 = WindowFocusManager.IsVirtualKeyDown(VkF10);
+
+        if (f6 && !_prevF6)
+        {
+            ForceResolveVote();
+        }
 
         if (f7 && !_prevF7)
         {
@@ -224,6 +359,7 @@ public sealed class HotseatRunner : IDisposable
             OverlayToggleRequested?.Invoke();
         }
 
+        _prevF6 = f6;
         _prevF7 = f7;
         _prevF8 = f8;
         _prevF9 = f9;
@@ -233,6 +369,7 @@ public sealed class HotseatRunner : IDisposable
     public void Dispose()
     {
         Stop();
+        _webServer.Dispose();
         _sink.Dispose();
     }
 }

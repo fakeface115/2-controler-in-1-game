@@ -24,9 +24,8 @@ public sealed class MappingEditorForm : Form
     private readonly Label _lblLiveBanner;
     private readonly Label _lblCapturePrompt;
 
-    private PlayerId _editingPlayer = PlayerId.P1;
-    private RadioButton _radP1 = null!;
-    private RadioButton _radP2 = null!;
+    private int _editingPlayerIndex; // 0=P1, 1=P2, 2+=ExtraControllers
+    private ComboBox _cmbEditPlayer = null!;
     private CheckBox _chkSwapSticks = null!;
     private CheckBox _chkInvertLY = null!;
     private CheckBox _chkInvertRY = null!;
@@ -52,6 +51,7 @@ public sealed class MappingEditorForm : Form
     private GamepadButtons _comboAccumulator;
     private GamepadState _prevRawP1;
     private GamepadState _prevRawP2;
+    private readonly Dictionary<string, GamepadState> _prevExtraRaw = [];
 
     public HotseatConfig ResultConfig => _workingCopy;
 
@@ -139,7 +139,12 @@ public sealed class MappingEditorForm : Form
     /// <summary>
     /// Feeds raw physical controller states from HotseatRunner telemetry so users can bind by pressing buttons.
     /// </summary>
-    public void FeedRawTelemetry(bool p1Connected, bool p2Connected, GamepadState rawP1, GamepadState rawP2)
+    public void FeedRawTelemetry(
+        bool p1Connected,
+        bool p2Connected,
+        GamepadState rawP1,
+        GamepadState rawP2,
+        IReadOnlyDictionary<string, GamepadState>? extraRawStates = null)
     {
         if (IsDisposed) return;
 
@@ -150,15 +155,27 @@ public sealed class MappingEditorForm : Form
             ? (rawP2.Buttons == GamepadButtons.None ? "空闲" : rawP2.Buttons.ToString())
             : "未连接";
 
-        _lblLiveBanner.Text = $"实时手柄监听：P1 [{p1Text}]   |   P2 [{p2Text}]";
+        string extraText = "";
+        if (extraRawStates is not null && extraRawStates.Count > 0)
+        {
+            extraText = "   |   " + string.Join(" | ", extraRawStates.Select(kv =>
+                $"{kv.Key} [{(kv.Value.Buttons == GamepadButtons.None ? "空闲" : kv.Value.Buttons.ToString())}]"));
+        }
+
+        _lblLiveBanner.Text = $"实时手柄监听：P1 [{p1Text}]   |   P2 [{p2Text}]{extraText}";
 
         if (_captureTarget != CaptureTarget.None)
         {
-            ProcessCapture(rawP1, rawP2);
+            ProcessCapture(rawP1, rawP2, extraRawStates);
         }
 
         _prevRawP1 = rawP1;
         _prevRawP2 = rawP2;
+        if (extraRawStates is not null)
+        {
+            foreach (var (id, st) in extraRawStates)
+                _prevExtraRaw[id] = st;
+        }
     }
 
     private TabPage BuildRemapTab()
@@ -169,10 +186,28 @@ public sealed class MappingEditorForm : Form
             ForeColor = Color.White
         };
 
-        _radP1 = new RadioButton { Text = "编辑 玩家 1 (Xbox 授权)", Location = new Point(16, 14), Size = new Size(195, 24), Checked = true };
-        _radP2 = new RadioButton { Text = "编辑 玩家 2 (通用 XInput)", Location = new Point(220, 14), Size = new Size(205, 24) };
-        _radP1.CheckedChanged += (_, _) => { if (_radP1.Checked) { _editingPlayer = PlayerId.P1; RefreshRemapUi(); } };
-        _radP2.CheckedChanged += (_, _) => { if (_radP2.Checked) { _editingPlayer = PlayerId.P2; RefreshRemapUi(); } };
+        page.Controls.Add(new Label { Text = "选择要编辑的手柄:", Location = new Point(16, 14), Size = new Size(140, 22) });
+        _cmbEditPlayer = new ComboBox
+        {
+            Location = new Point(162, 11),
+            Size = new Size(280, 26),
+            DropDownStyle = ComboBoxStyle.DropDownList
+        };
+        _cmbEditPlayer.Items.Add($"玩家 1 ({_workingCopy.P1Name})");
+        _cmbEditPlayer.Items.Add($"玩家 2 ({_workingCopy.P2Name})");
+        foreach (var extra in _workingCopy.ExtraControllers.Where(e => e.Enabled))
+        {
+            _cmbEditPlayer.Items.Add($"{extra.Id} ({extra.DisplayName})");
+        }
+        _cmbEditPlayer.SelectedIndex = 0;
+        _cmbEditPlayer.SelectedIndexChanged += (_, _) =>
+        {
+            if (_cmbEditPlayer.SelectedIndex >= 0)
+            {
+                _editingPlayerIndex = _cmbEditPlayer.SelectedIndex;
+                RefreshRemapUi();
+            }
+        };
 
         var btnReset = new Button
         {
@@ -256,7 +291,7 @@ public sealed class MappingEditorForm : Form
             rowY += 34;
         }
 
-        page.Controls.AddRange([_radP1, _radP2, btnReset, _chkSwapSticks, _chkInvertLY, _chkInvertRY, scroll]);
+        page.Controls.AddRange([_cmbEditPlayer, btnReset, _chkSwapSticks, _chkInvertLY, _chkInvertRY, scroll]);
         return page;
     }
 
@@ -453,8 +488,22 @@ public sealed class MappingEditorForm : Form
         return lblVal;
     }
 
-    private GamepadRemapConfig CurrentRemap =>
-        _editingPlayer == PlayerId.P1 ? _workingCopy.P1Remap : _workingCopy.P2Remap;
+    private GamepadRemapConfig CurrentRemap
+    {
+        get
+        {
+            if (_editingPlayerIndex == 0) return _workingCopy.P1Remap;
+            if (_editingPlayerIndex == 1) return _workingCopy.P2Remap;
+            var enabledExtras = _workingCopy.ExtraControllers.Where(e => e.Enabled).ToList();
+            int extraIdx = _editingPlayerIndex - 2;
+            if (extraIdx >= 0 && extraIdx < enabledExtras.Count)
+                return enabledExtras[extraIdx].Remap;
+            return _workingCopy.P1Remap;
+        }
+    }
+
+    private string CurrentEditingPlayerLabel =>
+        _cmbEditPlayer.SelectedItem?.ToString() ?? "玩家 1";
 
     private void StartButtonCapture(GamepadButtons virtualBtn)
     {
@@ -462,7 +511,7 @@ public sealed class MappingEditorForm : Form
         _captureVirtualButton = virtualBtn;
         _captureAllowEitherPlayer = false;
         _comboAccumulator = GamepadButtons.None;
-        _lblCapturePrompt.Text = $"【等待输入】请按下 {(_editingPlayer == PlayerId.P1 ? "玩家 1 (Xbox)" : "玩家 2 (通用)")} 手柄上的任意键来绑定 [虚拟 {FormatButtonName(virtualBtn)}]（Esc 取消）";
+        _lblCapturePrompt.Text = $"【等待输入】请按下 {CurrentEditingPlayerLabel} 手柄上的任意键来绑定 [虚拟 {FormatButtonName(virtualBtn)}]（Esc 取消）";
     }
 
     private void StartComboCapture(CaptureTarget target, string prompt)
@@ -490,11 +539,20 @@ public sealed class MappingEditorForm : Form
         _lblCapturePrompt.Text = message;
     }
 
-    private void ProcessCapture(GamepadState rawP1, GamepadState rawP2)
+    private void ProcessCapture(
+        GamepadState rawP1,
+        GamepadState rawP2,
+        IReadOnlyDictionary<string, GamepadState>? extraRawStates)
     {
         if (_captureTarget is CaptureTarget.ComboVoteTrigger or CaptureTarget.ComboModeToggle or CaptureTarget.ComboSwitchTurn)
         {
             var combined = rawP1.Buttons | rawP2.Buttons;
+            if (extraRawStates is not null)
+            {
+                foreach (var st in extraRawStates.Values)
+                    combined |= st.Buttons;
+            }
+
             if (combined != GamepadButtons.None)
             {
                 _comboAccumulator |= combined;
@@ -525,11 +583,40 @@ public sealed class MappingEditorForm : Form
         }
 
         // Single button capture
-        var newlyPressed = _captureAllowEitherPlayer
-            ? (GetFirstNewlyPressed(rawP1, _prevRawP1) ?? GetFirstNewlyPressed(rawP2, _prevRawP2))
-            : (_editingPlayer == PlayerId.P1
-                ? GetFirstNewlyPressed(rawP1, _prevRawP1)
-                : GetFirstNewlyPressed(rawP2, _prevRawP2));
+        GamepadButtons? newlyPressed = null;
+        if (_captureAllowEitherPlayer)
+        {
+            newlyPressed = GetFirstNewlyPressed(rawP1, _prevRawP1) ?? GetFirstNewlyPressed(rawP2, _prevRawP2);
+            if (!newlyPressed.HasValue && extraRawStates is not null)
+            {
+                foreach (var (id, st) in extraRawStates)
+                {
+                    _prevExtraRaw.TryGetValue(id, out var prevEx);
+                    newlyPressed = GetFirstNewlyPressed(st, prevEx);
+                    if (newlyPressed.HasValue) break;
+                }
+            }
+        }
+        else if (_editingPlayerIndex == 0)
+        {
+            newlyPressed = GetFirstNewlyPressed(rawP1, _prevRawP1);
+        }
+        else if (_editingPlayerIndex == 1)
+        {
+            newlyPressed = GetFirstNewlyPressed(rawP2, _prevRawP2);
+        }
+        else
+        {
+            var enabledExtras = _workingCopy.ExtraControllers.Where(e => e.Enabled).ToList();
+            int extraIdx = _editingPlayerIndex - 2;
+            if (extraIdx >= 0 && extraIdx < enabledExtras.Count &&
+                extraRawStates is not null &&
+                extraRawStates.TryGetValue(enabledExtras[extraIdx].Id, out var curEx))
+            {
+                _prevExtraRaw.TryGetValue(enabledExtras[extraIdx].Id, out var prevEx);
+                newlyPressed = GetFirstNewlyPressed(curEx, prevEx);
+            }
+        }
 
         if (!newlyPressed.HasValue)
             return;

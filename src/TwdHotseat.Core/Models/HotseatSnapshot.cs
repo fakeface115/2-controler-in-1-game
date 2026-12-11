@@ -1,5 +1,13 @@
 namespace TwdHotseat.Core.Models;
 
+public sealed record VoterStatus(
+    string VoterId,
+    string DisplayName,
+    bool IsWebVoter,
+    bool HasVoted,
+    VoteChoice? Choice,
+    bool IsConnected);
+
 public sealed record HotseatSnapshot(
     PlayMode Mode,
     PlayerId ActiveCaptain,
@@ -14,7 +22,10 @@ public sealed record HotseatSnapshot(
     int CompletedVotes,
     int VotesUntilRotate,
     string StatusMessage,
-    bool FocusFrozen)
+    bool FocusFrozen,
+    IReadOnlyList<VoterStatus> Voters,
+    string NextTieBreakerName,
+    string? TieResolvedByName)
 {
     public bool IsVoting => VotePhase == VotePhase.Voting;
 }
