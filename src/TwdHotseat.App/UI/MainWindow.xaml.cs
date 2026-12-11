@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     private HotseatConfig _config;
 
     private readonly OverlayWindow _overlay = new();
+    private Window? _focusCatcherWindow;
     private readonly HotseatRunner _runner;
     private readonly HashSet<IntPtr> _ownHandles = [];
     private bool _suppressUiEvents;
@@ -66,15 +67,44 @@ public partial class MainWindow : Window
         var sink = new ViGEmOutputSink();
         _runner = new HotseatRunner(reader, sink, _config);
 
+        // Decoupled overlay feed pipeline (never goes through MainWindow's SVG loop)
+        _runner.KeystrokeRaised += ev => _overlay.Dispatcher.BeginInvoke(() => _overlay.PushKeystroke(ev));
+        _runner.ToastRaised += toast => _overlay.Dispatcher.BeginInvoke(() => _overlay.ShowToast(toast));
+        _runner.VoteOverlayUpdated += snap => _overlay.Dispatcher.BeginInvoke(() => _overlay.UpdateVoteStatus(snap));
+        _runner.OverlayUnlockToggleRequested += () => _overlay.Dispatcher.BeginInvoke(() =>
+        {
+            if (!_overlay.IsVisible) _overlay.Show();
+            _overlay.TogglePositionUnlockMode();
+        });
+        _runner.OverlayEnabledChanged += enabled => Dispatcher.BeginInvoke(() =>
+        {
+            _suppressUiEvents = true;
+            ChkOverlayVisible.IsChecked = enabled;
+            _suppressUiEvents = false;
+            if (enabled && !_overlay.IsVisible) _overlay.Show();
+        });
+
+        _overlay.CustomPositionCommitted += (left, top) =>
+        {
+            _config.OverlayAnchor = OverlayAnchor.Custom;
+            _config.OverlayCustomLeft = left;
+            _config.OverlayCustomTop = top;
+            _suppressUiEvents = true;
+            CmbOverlayAnchor.SelectedIndex = (int)OverlayAnchor.Custom;
+            _suppressUiEvents = false;
+            _runner.UpdateConfig(_config);
+        };
+
+        // MainWindow telemetry (throttled & skipped when MainWindow is minimized)
         _runner.TelemetryUpdated += OnTelemetryUpdated;
         _runner.FocusActionRequested += OnFocusActionRequested;
-        _runner.OverlayToggleRequested += OnOverlayToggleRequested;
 
         Loaded += (_, _) =>
         {
             var mainHwnd = new WindowInteropHelper(this).Handle;
             _ownHandles.Add(mainHwnd);
 
+            _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
             _overlay.Show();
             if (_overlay.NativeHandle != IntPtr.Zero)
                 _ownHandles.Add(_overlay.NativeHandle);
@@ -90,6 +120,7 @@ public partial class MainWindow : Window
         Closing += (_, _) =>
         {
             _runner.Dispose();
+            _focusCatcherWindow?.Close();
             _overlay.Close();
         };
 
@@ -116,6 +147,12 @@ public partial class MainWindow : Window
         CmbAutoRotate.Items.Add("每 2 次投票自动换人");
         CmbAutoRotate.Items.Add("每 3 次投票自动换人");
         CmbAutoRotate.Items.Add("每 5 次投票自动换人");
+
+        CmbOverlayAnchor.Items.Add("右下角（默认 · 24px边距）");
+        CmbOverlayAnchor.Items.Add("左下角（24px边距）");
+        CmbOverlayAnchor.Items.Add("右上角（24px边距）");
+        CmbOverlayAnchor.Items.Add("左上角（24px边距）");
+        CmbOverlayAnchor.Items.Add("自定义拖拽位置");
 
         for (int i = 0; i < 4; i++)
             CmbP3Slot.Items.Add($"接口 {i + 1} (槽位 {i})");
@@ -168,9 +205,9 @@ public partial class MainWindow : Window
                 Margin = new Thickness(0, 0, 10, 10),
                 Padding = new Thickness(14, 10, 14, 10),
                 Cursor = Cursors.Hand,
-                Background = new SolidColorBrush(selected ? Color.FromRgb(0x1E, 0x2F, 0x4D) : Color.FromRgb(0x18, 0x1F, 0x2F)),
-                BorderBrush = new SolidColorBrush(selected ? Color.FromRgb(0x38, 0xBD, 0xF8) : Color.FromRgb(0x2B, 0x36, 0x4E)),
-                BorderThickness = new Thickness(selected ? 2 : 1),
+                Background = new SolidColorBrush(selected ? Color.FromRgb(0x20, 0x26, 0x36) : Color.FromRgb(0x18, 0x18, 0x1B)),
+                BorderBrush = new SolidColorBrush(selected ? Color.FromRgb(0x3B, 0x82, 0xF6) : Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(selected ? 1.5 : 1),
                 Style = (Style)FindResource("SecondaryPillButton")
             };
 
@@ -180,13 +217,13 @@ public partial class MainWindow : Window
                 Text = $"{icon} {profile.ProfileName}",
                 FontSize = 13.5,
                 FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White
+                Foreground = new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF5))
             });
             sp.Children.Add(new TextBlock
             {
                 Text = subtitle,
                 FontSize = 11,
-                Foreground = new SolidColorBrush(selected ? Color.FromRgb(0x7C, 0xD4, 0xFF) : Color.FromRgb(0x94, 0xA3, 0xB8)),
+                Foreground = new SolidColorBrush(selected ? Color.FromRgb(0x93, 0xC5, 0xFD) : Color.FromRgb(0xA1, 0xA1, 0xAA)),
                 Margin = new Thickness(0, 2, 0, 0)
             });
 
@@ -202,7 +239,7 @@ public partial class MainWindow : Window
             Padding = new Thickness(16, 14, 16, 14),
             Style = (Style)FindResource("SecondaryPillButton"),
             Content = "➕ 添加新游戏",
-            Foreground = new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC))
+            Foreground = new SolidColorBrush(Color.FromRgb(0x6E, 0xE7, 0xB7))
         };
         addBtn.Click += BtnSaveAsProfile_Click;
         GameCardsPanel.Children.Add(addBtn);
@@ -214,6 +251,7 @@ public partial class MainWindow : Window
         _runner.UpdateConfig(_config);
         _runner.AutoPickPhysicalSlotsNow();
         SyncUiFromConfig();
+        _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
         RebuildGameCards();
         RebuildSplitChips();
         RefreshInteractiveMapperBadges();
@@ -238,6 +276,8 @@ public partial class MainWindow : Window
         TxtP3Name.Text = p3.DisplayName;
 
         ChkWebVoteSwitch.IsChecked = _config.EnableWebVoting;
+        ChkOverlayVisible.IsChecked = _config.OverlayEnabled;
+        CmbOverlayAnchor.SelectedIndex = Math.Clamp((int)_config.OverlayAnchor, 0, 4);
         ChkFocusFreeze.IsChecked = _config.BorderlessFocusFreeze;
         ChkHandoffBuzz.IsChecked = _config.EnableHandoffBuzz;
         ChkForwardRumble.IsChecked = _config.ForwardGameRumble;
@@ -361,24 +401,44 @@ public partial class MainWindow : Window
         if (_runner.IsRunning)
         {
             BtnEngineToggle.Content = "⏸ 热座运行中（点此暂停）";
-            BtnEngineToggle.Background = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A));
-            DotEngine.Fill = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
+            BtnEngineToggle.Background = new SolidColorBrush(Color.FromRgb(0x10, 0xB9, 0x81));
+            DotEngine.Fill = new SolidColorBrush(Color.FromRgb(0x10, 0xB9, 0x81));
             TxtRailStatus.Text = _runner.Sink.IsConnected ? " 虚拟手柄已连接" : " 预览模式 (缺驱动)";
         }
         else
         {
             BtnEngineToggle.Content = "▶ 开启热座";
-            BtnEngineToggle.Background = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB));
-            DotEngine.Fill = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
+            BtnEngineToggle.Background = new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6));
+            DotEngine.Fill = new SolidColorBrush(Color.FromRgb(0x71, 0x71, 0x7A));
             TxtRailStatus.Text = " 已暂停";
         }
     }
 
     private void ChkOverlayVisible_Changed(object sender, RoutedEventArgs e)
     {
-        if (_overlay is null || !IsLoaded) return;
-        if (ChkOverlayVisible.IsChecked == true) _overlay.Show();
-        else _overlay.Hide();
+        if (_suppressUiEvents || _runner is null || !IsLoaded) return;
+        bool next = ChkOverlayVisible.IsChecked == true;
+        _config.OverlayEnabled = next;
+        _runner.UpdateConfig(_config);
+        if (next && !_overlay.IsVisible) _overlay.Show();
+        _overlay.ShowToast(new OverlayToastEvent(
+            next ? "悬浮窗已开启" : "悬浮窗已关闭",
+            next ? OverlayToastTone.Success : OverlayToastTone.Neutral,
+            1000));
+    }
+
+    private void OverlayAnchor_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _runner is null || CmbOverlayAnchor.SelectedIndex < 0) return;
+        _config.OverlayAnchor = (OverlayAnchor)CmbOverlayAnchor.SelectedIndex;
+        _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
+        _runner.UpdateConfig(_config);
+    }
+
+    private void BtnToggleUnlockOverlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_overlay.IsVisible) _overlay.Show();
+        _overlay.TogglePositionUnlockMode();
     }
 
     // ==================== CONTROLLER HARDWARE DETECTION ====================
@@ -403,21 +463,21 @@ public partial class MainWindow : Window
             ? $"{sum1.InferredLabel} · 接口 {_config.P1Slot + 1}"
             : $"接口 {_config.P1Slot + 1} · 未插手柄";
         TxtP1DetectedType.Foreground = new SolidColorBrush(sum1.IsXInputConnected
-            ? Color.FromRgb(0x38, 0xBD, 0xF8)
-            : Color.FromRgb(0x94, 0xA3, 0xB8));
+            ? Color.FromRgb(0x3B, 0x82, 0xF6)
+            : Color.FromRgb(0xA1, 0xA1, 0xAA));
 
         TxtP2DetectedType.Text = sum2.IsXInputConnected
             ? $"{sum2.InferredLabel} · 接口 {_config.P2Slot + 1}"
             : $"接口 {_config.P2Slot + 1} · 未插手柄";
         TxtP2DetectedType.Foreground = new SolidColorBrush(sum2.IsXInputConnected
-            ? Color.FromRgb(0xFB, 0x92, 0x3C)
-            : Color.FromRgb(0x94, 0xA3, 0xB8));
+            ? Color.FromRgb(0xE0, 0x5A, 0x47)
+            : Color.FromRgb(0xA1, 0xA1, 0xAA));
 
         var nonVirtualHid = _cachedHidDevices.Where(d => !d.IsVirtualViGEm).ToList();
         bool hasPsOrSwitch = nonVirtualHid.Any(d => d.Brand is ControllerBrandKind.PlayStation or ControllerBrandKind.Nintendo);
         if (hasPsOrSwitch && (!sum1.IsXInputConnected || !sum2.IsXInputConnected))
         {
-            TxtHidNotice.Text = "检测到 PS/Switch 手柄，如未亮灯请开启 Steam 输入或 DS4Windows";
+            TxtHidNotice.Text = "检测到 PS/Switch 手柄，如未响应请开启 Steam 输入或 DS4Windows";
         }
         else
         {
@@ -434,6 +494,7 @@ public partial class MainWindow : Window
     {
         var s1 = ControllerDetector.ResolveLabelStyle(_config.P1LabelStyle, _p1DetectedBrand);
         var s2 = ControllerDetector.ResolveLabelStyle(_config.P2LabelStyle, _p2DetectedBrand);
+        _runner?.SetDisplayStyles(s1, s2);
         PadPreviewP1.SetLabelStyle(s1);
         PadPreviewP2.SetLabelStyle(s2);
         RefreshInteractiveMapperBadges();
@@ -588,9 +649,9 @@ public partial class MainWindow : Window
                 var owner = getter();
                 (string prefix, Color bg, Color border) = owner switch
                 {
-                    SplitOwner.LeftHalf => ("🔵 左手", Color.FromRgb(0x1B, 0x31, 0x52), Color.FromRgb(0x38, 0xBD, 0xF8)),
-                    SplitOwner.RightHalf => ("🟠 右手", Color.FromRgb(0x47, 0x26, 0x16), Color.FromRgb(0xF9, 0x73, 0x16)),
-                    _ => ("🟣 都能按", Color.FromRgb(0x38, 0x1F, 0x52), Color.FromRgb(0xA8, 0x55, 0xF7))
+                    SplitOwner.LeftHalf => ("🔵 左手", Color.FromRgb(0x18, 0x26, 0x3E), Color.FromRgb(0x3B, 0x82, 0xF6)),
+                    SplitOwner.RightHalf => ("🟠 右手", Color.FromRgb(0x3B, 0x1F, 0x1C), Color.FromRgb(0xE0, 0x5A, 0x47)),
+                    _ => ("🟣 都能按", Color.FromRgb(0x18, 0x33, 0x29), Color.FromRgb(0x10, 0xB9, 0x81))
                 };
                 btn.Content = $"{prefix} · {label}";
                 btn.Background = new SolidColorBrush(bg);
@@ -725,33 +786,33 @@ public partial class MainWindow : Window
 
         if (!_driversReady)
         {
-            BannerCard.Background = new SolidColorBrush(Color.FromRgb(0x33, 0x22, 0x0F));
-            BannerCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+            BannerCard.Background = new SolidColorBrush(Color.FromRgb(0x2B, 0x1F, 0x12));
+            BannerCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06));
             TxtBannerTitle.Text = "⚠️ 还差小组件没装，当前处于预览模式";
-            TxtBannerTitle.Foreground = new SolidColorBrush(Color.FromRgb(0xFC, 0xD3, 0x4D));
+            TxtBannerTitle.Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24));
             TxtBannerDesc.Text = "现在能点按键看线条图发光，但进游戏前需要点击右侧安装必需的虚拟手柄组件。";
             BtnBannerAction.Content = "⬇️ 一键安装组件";
             BtnBannerAction.Background = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06));
         }
         else if (!_hidHideProtected)
         {
-            BannerCard.Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x24, 0x3D));
-            BannerCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8));
+            BannerCard.Background = new SolidColorBrush(Color.FromRgb(0x18, 0x20, 0x30));
+            BannerCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6));
             TxtBannerTitle.Text = "🛡️ 还差一步：开启【防抢手柄保护】";
-            TxtBannerTitle.Foreground = new SolidColorBrush(Color.FromRgb(0x7C, 0xD4, 0xFF));
+            TxtBannerTitle.Foreground = new SolidColorBrush(Color.FromRgb(0x93, 0xC5, 0xFD));
             TxtBannerDesc.Text = "不开启防抢会导致游戏只认1号手柄、或切出时变成键盘提示！点右边按钮并在弹窗点“是”即可一键搞定。";
             BtnBannerAction.Content = "🛡️ 一键开启防抢 (点一次是)";
-            BtnBannerAction.Background = new SolidColorBrush(Color.FromRgb(0x02, 0x84, 0xC7));
+            BtnBannerAction.Background = new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6));
         }
         else
         {
-            BannerCard.Background = new SolidColorBrush(Color.FromRgb(0x13, 0x29, 0x22));
-            BannerCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
+            BannerCard.Background = new SolidColorBrush(Color.FromRgb(0x14, 0x26, 0x20));
+            BannerCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0x10, 0xB9, 0x81));
             TxtBannerTitle.Text = "✅ 防抢保护已开启，可以直接进游戏开玩！";
-            TxtBannerTitle.Foreground = new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC));
+            TxtBannerTitle.Foreground = new SolidColorBrush(Color.FromRgb(0x6E, 0xE7, 0xB7));
             TxtBannerDesc.Text = $"游戏现在只能看到唯一的虚拟手柄（槽位 {(_runner.Sink.VirtualUserIndex ?? 0) + 1}），会原生显示手柄按键提示。平时玩其他双人游戏可点右侧关闭。";
             BtnBannerAction.Content = "🔓 退出防抢模式";
-            BtnBannerAction.Background = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55));
+            BtnBannerAction.Background = new SolidColorBrush(Color.FromRgb(0x27, 0x27, 0x2A));
         }
 
         UpdateHeroControls();
@@ -922,21 +983,30 @@ public partial class MainWindow : Window
         SwitchToProfile(_profiles[0]);
     }
 
-    // ==================== LIVE TELEMETRY & CAPTURE ====================
+    // ==================== MAIN WINDOW TELEMETRY (SKIPPED WHEN MINIMIZED) ====================
 
     private void OnTelemetryUpdated(LiveTelemetry t)
     {
         Dispatcher.BeginInvoke(() =>
         {
+            // Decouple heavy SVG loop from overlay when MainWindow is minimized or hidden
+            if (WindowState == WindowState.Minimized || !IsVisible)
+                return;
+
             RefreshControllerHardwareDetection(force: false);
 
-            DotP1.Fill = new SolidColorBrush(t.P1Connected ? Color.FromRgb(0x22, 0xC5, 0x5E) : Color.FromRgb(0x64, 0x74, 0x8B));
-            DotP2.Fill = new SolidColorBrush(t.P2Connected ? Color.FromRgb(0x22, 0xC5, 0x5E) : Color.FromRgb(0x64, 0x74, 0x8B));
+            DotP1.Fill = new SolidColorBrush(t.P1Connected ? Color.FromRgb(0x10, 0xB9, 0x81) : Color.FromRgb(0x71, 0x71, 0x7A));
+            DotP2.Fill = new SolidColorBrush(t.P2Connected ? Color.FromRgb(0x10, 0xB9, 0x81) : Color.FromRgb(0x71, 0x71, 0x7A));
 
-            PadPreviewP1.UpdateLiveState(t.P1Raw);
-            PadPreviewP2.UpdateLiveState(t.P2Raw);
+            if (PagePlay.Visibility == Visibility.Visible)
+            {
+                PadPreviewP1.UpdateLiveState(t.P1Raw);
+                PadPreviewP2.UpdateLiveState(t.P2Raw);
+            }
 
-            TxtPlayHintBig.Text = $"当前状态：{t.Snapshot.StatusMessage}";
+            TxtPlayHintBig.Text = t.IsMergingPaused
+                ? "当前状态：⏸ 手柄合并已暂停（按 Ctrl+Shift+M 恢复）"
+                : $"当前状态：{t.Snapshot.StatusMessage}";
             TxtRailSub.Text = $"{t.Snapshot.Voters.Count} 人参与 · 已投 {t.Snapshot.CompletedVotes} 轮";
 
             _suppressUiEvents = true;
@@ -970,8 +1040,6 @@ public partial class MainWindow : Window
             _prevRawP2 = t.P2Raw;
             foreach (var (id, st) in t.ExtraRawStates)
                 _prevExtraRaw[id] = st;
-
-            _overlay.ApplySnapshot(t.Snapshot, t.P1Connected, t.P2Connected);
         });
     }
 
@@ -991,13 +1059,13 @@ public partial class MainWindow : Window
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(12, 8, 12, 8),
                 Margin = new Thickness(0, 0, 8, 8),
-                Background = new SolidColorBrush(online ? Color.FromRgb(0x1B, 0x28, 0x3E) : Color.FromRgb(0x24, 0x22, 0x2B)),
-                BorderBrush = new SolidColorBrush(v.HasVoted ? Color.FromRgb(0x22, 0xC5, 0x5E) : Color.FromRgb(0x33, 0x41, 0x55)),
+                Background = new SolidColorBrush(online ? Color.FromRgb(0x18, 0x22, 0x33) : Color.FromRgb(0x20, 0x20, 0x25)),
+                BorderBrush = new SolidColorBrush(v.HasVoted ? Color.FromRgb(0x10, 0xB9, 0x81) : Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
                 BorderThickness = new Thickness(1)
             };
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = $"{icon} {v.DisplayName}", FontWeight = FontWeights.Bold, FontSize = 13 });
-            sp.Children.Add(new TextBlock { Text = sub, FontSize = 11, Foreground = new SolidColorBrush(online ? Color.FromRgb(0x86, 0xEF, 0xAC) : Color.FromRgb(0x94, 0xA3, 0xB8)) });
+            sp.Children.Add(new TextBlock { Text = sub, FontSize = 11, Foreground = new SolidColorBrush(online ? Color.FromRgb(0x6E, 0xE7, 0xB7) : Color.FromRgb(0xA1, 0xA1, 0xAA)) });
             bd.Child = sp;
             PartyVotersPanel.Children.Add(bd);
         }
@@ -1082,25 +1150,41 @@ public partial class MainWindow : Window
             if (action == FocusAction.StealFocusForVote)
             {
                 _runner.CaptureGameWindowBeforeFocusSteal(_ownHandles);
-                if (!_overlay.IsVisible) _overlay.Show();
-                _overlay.SetFocusableForVoteFreeze(true);
-                _runner.FocusWindowHandle(_overlay.NativeHandle);
+                EnsureFocusCatcherWindow();
+                _runner.FocusWindowHandle(new WindowInteropHelper(_focusCatcherWindow!).Handle);
             }
             else if (action == FocusAction.RestoreGameFocus)
             {
-                _overlay.SetFocusableForVoteFreeze(false);
+                _focusCatcherWindow?.Hide();
                 _runner.RestoreGameWindowFocus();
             }
         });
     }
 
-    private void OnOverlayToggleRequested()
+    private void EnsureFocusCatcherWindow()
     {
-        Dispatcher.BeginInvoke(() =>
+        if (_focusCatcherWindow is null)
         {
-            bool next = !_overlay.IsVisible;
-            ChkOverlayVisible.IsChecked = next;
-        });
+            _focusCatcherWindow = new Window
+            {
+                Width = 1,
+                Height = 1,
+                Left = -10000,
+                Top = -10000,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                ShowInTaskbar = false,
+                Topmost = false
+            };
+            _focusCatcherWindow.Show();
+            _ownHandles.Add(new WindowInteropHelper(_focusCatcherWindow).Handle);
+        }
+        else if (!_focusCatcherWindow.IsVisible)
+        {
+            _focusCatcherWindow.Show();
+        }
+        _focusCatcherWindow.Activate();
     }
 
     private static string ShortBtn(GamepadButtons btn) => btn switch
@@ -1126,7 +1210,7 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Owner = this,
             ResizeMode = ResizeMode.NoResize,
-            Background = new SolidColorBrush(Color.FromRgb(0x14, 0x19, 0x25)),
+            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1B)),
             Foreground = Brushes.White
         };
 

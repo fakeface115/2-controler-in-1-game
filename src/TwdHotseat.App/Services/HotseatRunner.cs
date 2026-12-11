@@ -14,23 +14,31 @@ public sealed record LiveTelemetry(
     GamepadState VirtualOutput,
     HotseatSnapshot Snapshot,
     IReadOnlyDictionary<string, GamepadState> ExtraRawStates,
-    string WebServerText);
+    string WebServerText,
+    bool IsMergingPaused);
 
 /// <summary>
-/// Runs the 125 Hz background loop reading physical XInput slots (never colliding with the virtual ViGEm slot),
-/// stepping HotseatEngine, serving LAN web votes, and deduplicating rumble updates.
+/// Runs the 125 Hz background loop reading physical XInput slots, emitting decoupled transient
+/// keystroke/toast events for OverlayWindow, handling global hotkeys (Ctrl+Shift+H/L/M, F6..F9),
+/// and driving ViGEm virtual output without saturating the main UI thread.
 /// </summary>
 public sealed class HotseatRunner : IDisposable
 {
+    private const int VkShift = 0x10;
+    private const int VkControl = 0x11;
+    private const int VkH = 0x48;
+    private const int VkL = 0x4C;
+    private const int VkM = 0x4D;
+
     private const int VkF6 = 0x75;
     private const int VkF7 = 0x76;
     private const int VkF8 = 0x77;
     private const int VkF9 = 0x78;
-    private const int VkF10 = 0x79;
 
     private readonly IControllerReader _reader;
     private readonly IVirtualGamepadSink _sink;
     private readonly HotseatEngine _engine;
+    private readonly KeystrokeFeedTracker _keystrokeTracker = new();
     private readonly WindowFocusManager _focusManager = new();
     private readonly WebVoteServer _webServer;
     private readonly object _engineLock = new();
@@ -42,14 +50,25 @@ public sealed class HotseatRunner : IDisposable
     private RumbleState _latestGameRumble = RumbleState.Zero;
     private readonly RumbleState[] _lastSentRumble = new RumbleState[4];
     private string _webServerStatus = "局域网网页投票未开启";
-    private bool _prevF6, _prevF7, _prevF8, _prevF9, _prevF10;
     private long _lastSlotAutoCheckMs;
+    private volatile bool _mergingPaused;
+
+    private ControllerLabelStyle _p1DisplayStyle = ControllerLabelStyle.Xbox;
+    private ControllerLabelStyle _p2DisplayStyle = ControllerLabelStyle.Xbox;
+
+    private bool _prevF6, _prevF7, _prevF8, _prevF9;
+    private bool _prevCtrlShiftH, _prevCtrlShiftL, _prevCtrlShiftM;
 
     public event Action<LiveTelemetry>? TelemetryUpdated;
+    public event Action<OverlayKeystrokeEvent>? KeystrokeRaised;
+    public event Action<OverlayToastEvent>? ToastRaised;
+    public event Action<bool>? OverlayEnabledChanged;
+    public event Action? OverlayUnlockToggleRequested;
+    public event Action<HotseatSnapshot>? VoteOverlayUpdated;
     public event Action<FocusAction>? FocusActionRequested;
-    public event Action? OverlayToggleRequested;
 
     public bool IsRunning => _loopTask is not null && !_loopTask.IsCompleted;
+    public bool IsMergingPaused => _mergingPaused;
     public IVirtualGamepadSink Sink => _sink;
     public string WebServerStatus => _webServerStatus;
     public int WebBoundPort => _webServer.BoundPort;
@@ -74,10 +93,13 @@ public sealed class HotseatRunner : IDisposable
             onVoteSubmitted: (id, name, choice) =>
             {
                 FocusAction action;
+                HotseatSnapshot snap;
                 lock (_engineLock)
                 {
                     action = _engine.SubmitExternalVote(id, name, choice);
+                    snap = _engine.CreateSnapshot();
                 }
+                VoteOverlayUpdated?.Invoke(snap);
                 if (action != FocusAction.None)
                 {
                     FocusActionRequested?.Invoke(action);
@@ -85,9 +107,16 @@ public sealed class HotseatRunner : IDisposable
             });
     }
 
+    public void SetDisplayStyles(ControllerLabelStyle p1Style, ControllerLabelStyle p2Style)
+    {
+        _p1DisplayStyle = p1Style;
+        _p2DisplayStyle = p2Style;
+    }
+
     public void Start()
     {
         if (IsRunning) return;
+        _keystrokeTracker.Reset();
         AutoPickPhysicalSlotsNow();
         SyncWebServerState();
         _cts = new CancellationTokenSource();
@@ -163,28 +192,37 @@ public sealed class HotseatRunner : IDisposable
 
     public void SetMode(PlayMode mode)
     {
+        HotseatSnapshot snap;
         lock (_engineLock)
         {
             _engine.SetMode(mode);
+            snap = _engine.CreateSnapshot();
         }
+        ToastRaised?.Invoke(new OverlayToastEvent(snap.StatusMessage, OverlayToastTone.Info, 1500));
     }
 
     public void SwitchTurnOrSwapHalves()
     {
+        HotseatSnapshot snap;
         lock (_engineLock)
         {
             _engine.SwitchTurnOrSwapHalves();
+            snap = _engine.CreateSnapshot();
         }
+        ToastRaised?.Invoke(new OverlayToastEvent(snap.StatusMessage, OverlayToastTone.Info, 1500));
     }
 
     public void TriggerBlindVote()
     {
         FocusAction action;
+        HotseatSnapshot snap;
         lock (_engineLock)
         {
             action = _engine.ToggleBlindVote();
+            snap = _engine.CreateSnapshot();
         }
 
+        VoteOverlayUpdated?.Invoke(snap);
         if (action != FocusAction.None)
         {
             FocusActionRequested?.Invoke(action);
@@ -194,15 +232,48 @@ public sealed class HotseatRunner : IDisposable
     public void ForceResolveVote()
     {
         FocusAction action;
+        HotseatSnapshot snap;
         lock (_engineLock)
         {
             action = _engine.ForceResolveCurrentVote();
+            snap = _engine.CreateSnapshot();
         }
 
+        VoteOverlayUpdated?.Invoke(snap);
         if (action != FocusAction.None)
         {
             FocusActionRequested?.Invoke(action);
         }
+    }
+
+    public void ToggleMergingPaused()
+    {
+        _mergingPaused = !_mergingPaused;
+        if (_mergingPaused)
+        {
+            StopAllPhysicalRumble();
+            _sink.Submit(GamepadState.Neutral);
+            ToastRaised?.Invoke(new OverlayToastEvent("合并已暂停", OverlayToastTone.Neutral, 1500));
+        }
+        else
+        {
+            ToastRaised?.Invoke(new OverlayToastEvent("合并已恢复", OverlayToastTone.Success, 1500));
+        }
+    }
+
+    public void ToggleOverlayEnabled()
+    {
+        bool next;
+        lock (_engineLock)
+        {
+            next = !_engine.Config.OverlayEnabled;
+            _engine.Config.OverlayEnabled = next;
+        }
+        OverlayEnabledChanged?.Invoke(next);
+        ToastRaised?.Invoke(new OverlayToastEvent(
+            next ? "悬浮窗已开启" : "悬浮窗已关闭",
+            next ? OverlayToastTone.Success : OverlayToastTone.Neutral,
+            1000));
     }
 
     public void ClearWebVoters()
@@ -295,6 +366,7 @@ public sealed class HotseatRunner : IDisposable
         var sw = Stopwatch.StartNew();
         long lastMs = sw.ElapsedMilliseconds;
         long lastUiMs = 0;
+        VotePhase prevVotePhase = VotePhase.Idle;
 
         while (!ct.IsCancellationRequested)
         {
@@ -312,11 +384,13 @@ public sealed class HotseatRunner : IDisposable
 
             int? virtualSlot = _sink.VirtualUserIndex;
             int p1Slot, p2Slot;
+            bool overlayEnabled;
             List<ExtraControllerConfig> extras;
             lock (_engineLock)
             {
                 p1Slot = _engine.Config.P1Slot;
                 p2Slot = _engine.Config.P2Slot;
+                overlayEnabled = _engine.Config.OverlayEnabled;
                 extras = _engine.Config.ExtraControllers.Where(e => e.Enabled).ToList();
             }
 
@@ -326,41 +400,90 @@ public sealed class HotseatRunner : IDisposable
             bool p2Ok = p2Slot != virtualSlot && _reader.TryGetState(p2Slot, out p2State);
 
             var extraStates = new Dictionary<string, GamepadState>();
-            foreach (var extra in extras)
+            for (int idx = 0; idx < extras.Count; idx++)
             {
-                if (extra.XInputSlot != virtualSlot && _reader.TryGetState(extra.XInputSlot, out var exState))
+                var extra = extras[idx];
+                GamepadState exState = GamepadState.Neutral;
+                if (extra.XInputSlot != virtualSlot && _reader.TryGetState(extra.XInputSlot, out exState))
                     extraStates[extra.Id] = exState;
                 else
                     extraStates[extra.Id] = GamepadState.Neutral;
             }
 
-            EngineStepResult result;
-            lock (_engineLock)
+            // Transient keystroke feed emission (decoupled from MainWindow SVG loop)
+            if (overlayEnabled && !_mergingPaused)
             {
-                result = _engine.Step(p1State, p2State, elapsed, extraStates);
+                if (p1Ok)
+                {
+                    foreach (var ev in _keystrokeTracker.Sample(1, p1State, _p1DisplayStyle, nowMs))
+                        KeystrokeRaised?.Invoke(ev);
+                }
+
+                if (p2Ok)
+                {
+                    foreach (var ev in _keystrokeTracker.Sample(2, p2State, _p2DisplayStyle, nowMs))
+                        KeystrokeRaised?.Invoke(ev);
+                }
+
+                for (int idx = 0; idx < extras.Count; idx++)
+                {
+                    var extra = extras[idx];
+                    if (extraStates.TryGetValue(extra.Id, out var exState))
+                    {
+                        foreach (var ev in _keystrokeTracker.Sample(3 + idx, exState, ControllerLabelStyle.Xbox, nowMs))
+                            KeystrokeRaised?.Invoke(ev);
+                    }
+                }
             }
 
-            _sink.Submit(result.VirtualOutput);
-
-            if (result.FocusAction != FocusAction.None)
+            if (_mergingPaused)
             {
-                FocusActionRequested?.Invoke(result.FocusAction);
+                _sink.Submit(GamepadState.Neutral);
+                if (nowMs - lastUiMs >= 33)
+                {
+                    lastUiMs = nowMs;
+                    HotseatSnapshot snap;
+                    lock (_engineLock) { snap = _engine.CreateSnapshot(); }
+                    TelemetryUpdated?.Invoke(new LiveTelemetry(
+                        p1Ok, p2Ok, p1State, p2State, GamepadState.Neutral, snap, extraStates, _webServerStatus, true));
+                }
             }
-
-            RumbleState gameRumble;
-            lock (_rumbleLock) { gameRumble = _latestGameRumble; }
-
-            var p1Rumble = result.P1OverrideRumble ?? (result.ForwardGameRumbleToP1 ? gameRumble : RumbleState.Zero);
-            var p2Rumble = result.P2OverrideRumble ?? (result.ForwardGameRumbleToP2 ? gameRumble : RumbleState.Zero);
-
-            if (p1Ok) ApplyRumbleIfChanged(p1Slot, p1Rumble);
-            if (p2Ok && p2Slot != p1Slot) ApplyRumbleIfChanged(p2Slot, p2Rumble);
-
-            if (nowMs - lastUiMs >= 33) // ~30 Hz UI snapshot updates
+            else
             {
-                lastUiMs = nowMs;
-                TelemetryUpdated?.Invoke(new LiveTelemetry(
-                    p1Ok, p2Ok, p1State, p2State, result.VirtualOutput, result.Snapshot, extraStates, _webServerStatus));
+                EngineStepResult result;
+                lock (_engineLock)
+                {
+                    result = _engine.Step(p1State, p2State, elapsed, extraStates);
+                }
+
+                _sink.Submit(result.VirtualOutput);
+
+                if (result.FocusAction != FocusAction.None)
+                {
+                    FocusActionRequested?.Invoke(result.FocusAction);
+                }
+
+                if (result.Snapshot.VotePhase != VotePhase.Idle || prevVotePhase != VotePhase.Idle)
+                {
+                    VoteOverlayUpdated?.Invoke(result.Snapshot);
+                }
+                prevVotePhase = result.Snapshot.VotePhase;
+
+                RumbleState gameRumble;
+                lock (_rumbleLock) { gameRumble = _latestGameRumble; }
+
+                var p1Rumble = result.P1OverrideRumble ?? (result.ForwardGameRumbleToP1 ? gameRumble : RumbleState.Zero);
+                var p2Rumble = result.P2OverrideRumble ?? (result.ForwardGameRumbleToP2 ? gameRumble : RumbleState.Zero);
+
+                if (p1Ok) ApplyRumbleIfChanged(p1Slot, p1Rumble);
+                if (p2Ok && p2Slot != p1Slot) ApplyRumbleIfChanged(p2Slot, p2Rumble);
+
+                if (nowMs - lastUiMs >= 33) // ~30 Hz for MainWindow when visible
+                {
+                    lastUiMs = nowMs;
+                    TelemetryUpdated?.Invoke(new LiveTelemetry(
+                        p1Ok, p2Ok, p1State, p2State, result.VirtualOutput, result.Snapshot, extraStates, _webServerStatus, false));
+                }
             }
 
             try
@@ -399,42 +522,44 @@ public sealed class HotseatRunner : IDisposable
 
     private void PollGlobalHotkeys()
     {
+        bool ctrl = WindowFocusManager.IsVirtualKeyDown(VkControl);
+        bool shift = WindowFocusManager.IsVirtualKeyDown(VkShift);
+
+        bool csH = ctrl && shift && WindowFocusManager.IsVirtualKeyDown(VkH);
+        bool csL = ctrl && shift && WindowFocusManager.IsVirtualKeyDown(VkL);
+        bool csM = ctrl && shift && WindowFocusManager.IsVirtualKeyDown(VkM);
+
+        if (csH && !_prevCtrlShiftH) ToggleOverlayEnabled();
+        if (csL && !_prevCtrlShiftL) OverlayUnlockToggleRequested?.Invoke();
+        if (csM && !_prevCtrlShiftM) ToggleMergingPaused();
+
+        _prevCtrlShiftH = csH;
+        _prevCtrlShiftL = csL;
+        _prevCtrlShiftM = csM;
+
         bool f6 = WindowFocusManager.IsVirtualKeyDown(VkF6);
         bool f7 = WindowFocusManager.IsVirtualKeyDown(VkF7);
         bool f8 = WindowFocusManager.IsVirtualKeyDown(VkF8);
         bool f9 = WindowFocusManager.IsVirtualKeyDown(VkF9);
-        bool f10 = WindowFocusManager.IsVirtualKeyDown(VkF10);
 
-        if (f6 && !_prevF6)
-        {
-            ForceResolveVote();
-        }
-
+        if (f6 && !_prevF6) ForceResolveVote();
         if (f7 && !_prevF7)
         {
-            lock (_engineLock) { _engine.ToggleQteModeB(); }
+            HotseatSnapshot snap;
+            lock (_engineLock)
+            {
+                _engine.ToggleQteModeB();
+                snap = _engine.CreateSnapshot();
+            }
+            ToastRaised?.Invoke(new OverlayToastEvent(snap.StatusMessage, OverlayToastTone.Info, 1500));
         }
-
-        if (f8 && !_prevF8)
-        {
-            TriggerBlindVote();
-        }
-
-        if (f9 && !_prevF9)
-        {
-            SwitchTurnOrSwapHalves();
-        }
-
-        if (f10 && !_prevF10)
-        {
-            OverlayToggleRequested?.Invoke();
-        }
+        if (f8 && !_prevF8) TriggerBlindVote();
+        if (f9 && !_prevF9) SwitchTurnOrSwapHalves();
 
         _prevF6 = f6;
         _prevF7 = f7;
         _prevF8 = f8;
         _prevF9 = f9;
-        _prevF10 = f10;
     }
 
     public void Dispose()

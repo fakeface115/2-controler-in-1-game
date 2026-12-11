@@ -93,6 +93,14 @@ public sealed class HotseatConfig
     public bool ForwardGameRumble { get; set; } = true;
 
     /// <summary>
+    /// Transient in-game overlay HUD settings.
+    /// </summary>
+    public bool OverlayEnabled { get; set; } = true;
+    public OverlayAnchor OverlayAnchor { get; set; } = OverlayAnchor.BottomRight;
+    public double OverlayCustomLeft { get; set; } = -1;
+    public double OverlayCustomTop { get; set; } = -1;
+
+    /// <summary>
     /// Stick deadzone threshold (0-32767) used to prevent minor analog drift when combining sticks.
     /// </summary>
     public int StickDeadzone { get; set; } = 4500;

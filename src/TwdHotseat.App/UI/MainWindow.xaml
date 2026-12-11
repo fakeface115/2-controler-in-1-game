@@ -8,8 +8,8 @@
         MinWidth="960"
         MinHeight="660"
         WindowStartupLocation="CenterScreen"
-        Background="#0D1118"
-        Foreground="#F1F5F9"
+        Background="#111114"
+        Foreground="#F4F4F5"
         FontFamily="Microsoft YaHei UI, Segoe UI">
     <Grid>
         <Grid.ColumnDefinitions>
@@ -18,20 +18,20 @@
         </Grid.ColumnDefinitions>
 
         <!-- Left Navigation Rail -->
-        <Border Grid.Column="0" Background="#121722" BorderBrush="#212A3D" BorderThickness="0,0,1,0" Padding="14,18">
+        <Border Grid.Column="0" Background="#151519" BorderBrush="#24FFFFFF" BorderThickness="0,0,1,0" Padding="14,18">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Top">
                     <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
-                        <Border Width="36" Height="36" CornerRadius="10" Background="#1E2B45" BorderBrush="#38BDF8" BorderThickness="1.2">
+                        <Border Width="36" Height="36" CornerRadius="10" Background="#202026" BorderBrush="#3B82F6" BorderThickness="1">
                             <TextBlock Text="🎮" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="双人热座助手" FontSize="15" FontWeight="Bold" Foreground="White" />
-                            <TextBlock Text="一起玩单机剧情" FontSize="11" Foreground="#94A3B8" />
+                            <TextBlock Text="双人热座助手" FontSize="15" FontWeight="Bold" Foreground="#F4F4F5" />
+                            <TextBlock Text="一起玩单机剧情" FontSize="11" Foreground="#A1A1AA" />
                         </StackPanel>
                     </StackPanel>
 
-                    <Border Height="1" Background="#212A3D" Margin="0,14,0,14" />
+                    <Border Height="1" Background="#1FFFFFFF" Margin="0,14,0,14" />
 
                     <RadioButton x:Name="NavPlay" Style="{StaticResource NavTabRadio}" Content="🏠   开始游玩" IsChecked="True" Checked="NavTab_Checked" />
                     <RadioButton x:Name="NavMap" Style="{StaticResource NavTabRadio}" Content="🎮   改按键与分工" Checked="NavTab_Checked" />
@@ -54,7 +54,8 @@
                     <CheckBox x:Name="ChkOverlayVisible"
                               Style="{StaticResource ModernSwitch}"
                               IsChecked="True"
-                              Content="屏幕悬浮提示窗"
+                              Content="瞬态按键悬浮窗 (Ctrl+Shift+H)"
+                              FontSize="12"
                               Margin="4,2,0,4"
                               Checked="ChkOverlayVisible_Changed"
                               Unchecked="ChkOverlayVisible_Changed" />
@@ -63,7 +64,7 @@
         </Border>
 
         <!-- Right Content Area -->
-        <Grid Grid.Column="1" Background="#0D1118">
+        <Grid Grid.Column="1" Background="#111114">
             <!-- PAGE 1: HOME / PLAY -->
             <ScrollViewer x:Name="PagePlay" VerticalScrollBarVisibility="Auto" Padding="24,18">
                 <StackPanel>
@@ -183,13 +184,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock x:Name="TxtPlayHintBig" Text="当前状态：轮流带队 · 玩家 1 主控" FontSize="14" FontWeight="Bold" Foreground="White" />
-                                <TextBlock Text="小口诀：按 Back 发起盲投 · 按 L3+R3 切换半边合体 · 按 Start+Back 换人" FontSize="11.5" Foreground="#94A3B8" Margin="0,3,0,0" />
+                                <TextBlock x:Name="TxtPlayHintBig" Text="当前状态：轮流带队 · 玩家 1 主控" FontSize="14" FontWeight="Bold" Foreground="#F4F4F5" />
+                                <TextBlock Text="快捷键：Ctrl+Shift+H 开关悬浮窗 · Ctrl+Shift+L 拖动位置 · Ctrl+Shift+M 暂停/恢复合并 · Back 盲投" FontSize="11.5" Foreground="#A1A1AA" Margin="0,3,0,0" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
                                 <Button Style="{StaticResource SecondaryPillButton}" Content="🗳️ 试一下盲投 (F8)" Margin="0,0,8,0" Click="BtnTestVote_Click" />
                                 <Button Style="{StaticResource SecondaryPillButton}" Content="🔄 换人/对调 (F9)" Margin="0,0,8,0" Click="BtnSwapTurn_Click" />
-                                <Button x:Name="BtnEngineToggle" Style="{StaticResource PrimaryPillButton}" Content="⏸ 热座运行中" Click="BtnEngineToggle_Click" />
+                                <Button x:Name="BtnEngineToggle" Style="{StaticResource PrimaryPillButton}" Background="#10B981" Content="⏸ 热座运行中" Click="BtnEngineToggle_Click" />
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -404,6 +405,22 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="目标游戏进程名关键词：" VerticalAlignment="Center" Foreground="#CBD5E1" />
                                 <TextBox x:Name="TxtProcessHint" Grid.Column="1" Text="WDC" TextChanged="AdvSetting_Changed" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="210" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="悬浮窗停靠角落：" VerticalAlignment="Center" Foreground="#CBD5E1" />
+                                <Grid Grid.Column="1">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="CmbOverlayAnchor" SelectionChanged="OverlayAnchor_Changed" />
+                                    <Button Grid.Column="1" Style="{StaticResource SecondaryPillButton}" Content="🔓 解锁拖动 (Ctrl+Shift+L)" Margin="8,0,0,0" Click="BtnToggleUnlockOverlay_Click" />
+                                </Grid>
                             </Grid>
 
                             <Grid>

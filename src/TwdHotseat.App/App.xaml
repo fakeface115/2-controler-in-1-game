@@ -5,19 +5,19 @@
     <Application.Resources>
         <FontFamily x:Key="AppFont">Microsoft YaHei UI, Segoe UI</FontFamily>
 
-        <SolidColorBrush x:Key="BgDeep" Color="#0D1118" />
-        <SolidColorBrush x:Key="BgSidebar" Color="#121722" />
-        <SolidColorBrush x:Key="BgCard" Color="#171D2B" />
-        <SolidColorBrush x:Key="BgCardInner" Color="#1E2536" />
-        <SolidColorBrush x:Key="BorderSubtle" Color="#283248" />
-        <SolidColorBrush x:Key="TextPrimary" Color="#F1F5F9" />
-        <SolidColorBrush x:Key="TextSecondary" Color="#94A3B8" />
-        <SolidColorBrush x:Key="AccentBlue" Color="#38BDF8" />
-        <SolidColorBrush x:Key="AccentGreen" Color="#22C55E" />
-        <SolidColorBrush x:Key="AccentAmber" Color="#F59E0B" />
-        <SolidColorBrush x:Key="AccentOrange" Color="#F97316" />
-        <SolidColorBrush x:Key="AccentPurple" Color="#A855F7" />
-        <SolidColorBrush x:Key="AccentRed" Color="#EF4444" />
+        <SolidColorBrush x:Key="BgDeep" Color="#111114" />
+        <SolidColorBrush x:Key="BgSidebar" Color="#151519" />
+        <SolidColorBrush x:Key="BgCard" Color="#18181B" />
+        <SolidColorBrush x:Key="BgCardInner" Color="#202025" />
+        <SolidColorBrush x:Key="BorderSubtle" Color="#24FFFFFF" />
+        <SolidColorBrush x:Key="TextPrimary" Color="#F4F4F5" />
+        <SolidColorBrush x:Key="TextSecondary" Color="#A1A1AA" />
+        <SolidColorBrush x:Key="AccentBlue" Color="#3B82F6" />
+        <SolidColorBrush x:Key="AccentGreen" Color="#10B981" />
+        <SolidColorBrush x:Key="AccentAmber" Color="#D97706" />
+        <SolidColorBrush x:Key="AccentOrange" Color="#E05A47" />
+        <SolidColorBrush x:Key="AccentPurple" Color="#8B5CF6" />
+        <SolidColorBrush x:Key="AccentRed" Color="#E05A47" />
 
         <Style x:Key="CardBorder" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource BgCard}" />
