@@ -74,6 +74,25 @@ public enum VoteTriggerMode
     CustomCombo = 3
 }
 
+public enum ControllerBrandKind
+{
+    Unknown = 0,
+    Xbox = 1,
+    PlayStation = 2,
+    Nintendo = 3,
+    EightBitDo = 4,
+    Logitech = 5,
+    GenericXInput = 6
+}
+
+public enum ControllerLabelStyle
+{
+    Auto = 0,
+    Xbox = 1,
+    PlayStation = 2,
+    Nintendo = 3
+}
+
 public enum VotePhase
 {
     Idle = 0,

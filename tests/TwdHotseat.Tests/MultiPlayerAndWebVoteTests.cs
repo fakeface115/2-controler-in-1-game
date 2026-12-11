@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using TwdHotseat.Core.Engine;
 using TwdHotseat.Core.Models;
+using TwdHotseat.Core.Native;
 using TwdHotseat.Core.Web;
 using Xunit;
 
@@ -76,7 +77,7 @@ public class MultiPlayerAndWebVoteTests
             new Dictionary<string, GamepadState> { ["P3"] = GamepadState.Neutral.WithButton(GamepadButtons.A, true) });
         Assert.True(r1.Snapshot.WasTie);
         Assert.Equal(VoteChoice.Y, r1.Snapshot.WinningChoice);
-        Assert.Equal("P2(通用)", r1.Snapshot.NextTieBreakerName);
+        Assert.Equal("玩家 2", r1.Snapshot.NextTieBreakerName);
 
         engine.Step(GamepadState.Neutral, GamepadState.Neutral, 100);
 
@@ -101,7 +102,7 @@ public class MultiPlayerAndWebVoteTests
             new Dictionary<string, GamepadState> { ["P3"] = GamepadState.Neutral.WithButton(GamepadButtons.A, true) });
         Assert.Equal(VoteChoice.A, r3.Snapshot.WinningChoice);
         Assert.Equal("玩家3", r3.Snapshot.TieResolvedByName);
-        Assert.Equal("P1(Xbox)", r3.Snapshot.NextTieBreakerName);
+        Assert.Equal("玩家 1", r3.Snapshot.NextTieBreakerName);
     }
 
     [Fact]
@@ -174,5 +175,19 @@ public class MultiPlayerAndWebVoteTests
         var tester = voters.Single(v => v.VoterId == "web-test");
         Assert.True(tester.HasVoted);
         Assert.Equal(VoteChoice.A, tester.Choice);
+    }
+
+    [Fact]
+    public void ControllerDetector_ClassifiesBrandsWithoutAssumptionsAndResolvesStyles()
+    {
+        Assert.Equal(ControllerBrandKind.Xbox, ControllerDetector.ClassifyController(0x045E, 0x0B12, "Xbox Wireless Controller"));
+        Assert.Equal(ControllerBrandKind.PlayStation, ControllerDetector.ClassifyController(0x054C, 0x0CE6, "DualSense Wireless Controller"));
+        Assert.Equal(ControllerBrandKind.Nintendo, ControllerDetector.ClassifyController(0x057E, 0x2009, "Pro Controller"));
+        Assert.Equal(ControllerBrandKind.EightBitDo, ControllerDetector.ClassifyController(0x2DC8, 0x3106, "8BitDo Ultimate"));
+        Assert.Equal(ControllerBrandKind.GenericXInput, ControllerDetector.ClassifyController(0x2563, 0x0575, "Generic Gamepad"));
+
+        Assert.Equal(ControllerLabelStyle.PlayStation, ControllerDetector.ResolveLabelStyle(ControllerLabelStyle.Auto, ControllerBrandKind.PlayStation));
+        Assert.Equal(ControllerLabelStyle.Nintendo, ControllerDetector.ResolveLabelStyle(ControllerLabelStyle.Auto, ControllerBrandKind.Nintendo));
+        Assert.Equal(ControllerLabelStyle.Xbox, ControllerDetector.ResolveLabelStyle(ControllerLabelStyle.Xbox, ControllerBrandKind.PlayStation));
     }
 }

@@ -6,8 +6,10 @@ public sealed class HotseatConfig
 
     public int P1Slot { get; set; } = 0;
     public int P2Slot { get; set; } = 1;
-    public string P1Name { get; set; } = "P1(Xbox)";
-    public string P2Name { get; set; } = "P2(通用)";
+    public string P1Name { get; set; } = "玩家 1";
+    public string P2Name { get; set; } = "玩家 2";
+    public ControllerLabelStyle P1LabelStyle { get; set; } = ControllerLabelStyle.Auto;
+    public ControllerLabelStyle P2LabelStyle { get; set; } = ControllerLabelStyle.Auto;
 
     /// <summary>
     /// Additional XInput controllers (e.g. P3 on slot 2) for 3+ player voting.
