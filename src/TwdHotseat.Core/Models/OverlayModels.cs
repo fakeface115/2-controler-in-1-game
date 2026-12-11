@@ -6,7 +6,8 @@ public enum OverlayAnchor
     BottomLeft = 1,
     TopRight = 2,
     TopLeft = 3,
-    Custom = 4
+    Custom = 4,
+    TopCenter = 5
 }
 
 public enum OverlayToastTone

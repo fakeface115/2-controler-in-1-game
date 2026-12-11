@@ -314,7 +314,7 @@ public sealed class MergerRunner : IDisposable
 
             foreach (var p in players)
             {
-                if (!p.Enabled || p.XInputSlot < 0 || p.XInputSlot == virtSlot)
+                if (p.XInputSlot < 0 || p.XInputSlot == virtSlot)
                 {
                     connectedByPlayer[p.PlayerNumber] = false;
                     rawByPlayer[p.PlayerNumber] = GamepadState.Neutral;
@@ -323,6 +323,12 @@ public sealed class MergerRunner : IDisposable
 
                 bool ok = _reader.TryGetState(p.XInputSlot, out var st);
                 connectedByPlayer[p.PlayerNumber] = ok;
+                if (!p.Enabled)
+                {
+                    rawByPlayer[p.PlayerNumber] = GamepadState.Neutral;
+                    continue;
+                }
+
                 rawByPlayer[p.PlayerNumber] = ok ? st : GamepadState.Neutral;
                 if (ok) connectedPlayerNums.Add(p.PlayerNumber);
             }

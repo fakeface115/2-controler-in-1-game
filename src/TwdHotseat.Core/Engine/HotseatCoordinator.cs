@@ -88,7 +88,11 @@ public sealed class HotseatCoordinator
     private int _voteElapsedMs;
     private int _voteDurationMs = 3000;
     private int _expectedVotersCount;
+    private int? _voteInitiatorPlayerNumber;
+    private List<int> _currentVoterPool = [];
     private long _lastVoteEndedMs = -10000;
+    private long _lastVoteDeniedToastMs = -10000;
+    private readonly Dictionary<int, long> _lastSpectatorVoteTriggerMs = [];
     private readonly Dictionary<int, GamepadButtons> _lockedVotes = [];
     private readonly Dictionary<int, GamepadButtons> _heldAtVoteStart = [];
     private readonly Dictionary<int, int> _viewHoldMs = [];
@@ -193,10 +197,18 @@ public sealed class HotseatCoordinator
         HardcoreVoteOutcome? outcome = _deferredUiOutcome;
         _deferredUiOutcome = null;
 
+        int? handoffTo = null;
+        string? blockedToast = null;
+
         // 2. Step Hardcore Voting trigger / state machine (only in StoryHotseat + HardcoreLockIn)
         if (_config.Mode == ControlMode.StoryHotseat && _config.VotingMode == VotingMode.HardcoreLockIn)
         {
-            outcome ??= StepHardcoreVoting(enabled, calibrated, elapsedMs, connectedPlayers);
+            if (outcome is null)
+            {
+                outcome = StepHardcoreVoting(enabled, calibrated, elapsedMs, connectedPlayers, out var voteBlockedToast);
+                if (voteBlockedToast is not null)
+                    blockedToast = voteBlockedToast;
+            }
         }
         else
         {
@@ -209,9 +221,6 @@ public sealed class HotseatCoordinator
         // 3. Baton Pass & Soft Voting only operate when NOT locked by an active Hardcore Vote
         calibrated.TryGetValue(_activePlayerNumber, out var activeCur);
         _prevCalibrated.TryGetValue(_activePlayerNumber, out var activePrev);
-
-        int? handoffTo = null;
-        string? blockedToast = null;
 
         if (!_hardcoreVotingActive && _pendingInjectRemainingMs <= 0)
         {
@@ -329,15 +338,27 @@ public sealed class HotseatCoordinator
             ? Math.Max(0, _config.BatonCooldownMs - _tokenHeldMs)
             : 0;
 
-        HardcoreVoteSnapshot? hardcoreSnap = _hardcoreVotingActive
-            ? new HardcoreVoteSnapshot(
+        HardcoreVoteSnapshot? hardcoreSnap = null;
+        if (_hardcoreVotingActive)
+        {
+            var pendingNums = _currentVoterPool.Where(p => !_lockedVotes.ContainsKey(p)).ToList();
+            var pendingNames = pendingNums.Select(GetPlayerDisplayName).ToList();
+            string? initiatorName = _voteInitiatorPlayerNumber is int initP && initP > 0
+                ? GetPlayerDisplayName(initP)
+                : null;
+
+            hardcoreSnap = new HardcoreVoteSnapshot(
                 IsVoting: true,
                 RemainingMs: Math.Max(0, _voteDurationMs - _voteElapsedMs),
                 TotalMs: _voteDurationMs,
                 LockedGroups: BuildHardcoreVoteGroups(),
                 LockedCount: _lockedVotes.Count,
-                ExpectedVotersCount: _expectedVotersCount)
-            : null;
+                ExpectedVotersCount: _expectedVotersCount,
+                InitiatorPlayerNumber: _voteInitiatorPlayerNumber,
+                InitiatorName: initiatorName,
+                PendingVoterNumbers: pendingNums,
+                PendingVoterNames: pendingNames);
+        }
 
         return new CoordinatorStepResult(
             ActivePlayerNumber: _activePlayerNumber,
@@ -357,8 +378,11 @@ public sealed class HotseatCoordinator
         List<int> enabled,
         Dictionary<int, GamepadState> calibrated,
         int elapsedMs,
-        IReadOnlySet<int>? connectedPlayers)
+        IReadOnlySet<int>? connectedPlayers,
+        out string? blockedToast)
     {
+        blockedToast = null;
+
         if (_uiCancelVoteRequested)
         {
             _uiCancelVoteRequested = false;
@@ -371,6 +395,7 @@ public sealed class HotseatCoordinator
             ? enabled.Where(p => connectedPlayers.Contains(p)).ToList()
             : enabled;
         if (voters.Count == 0) voters = enabled;
+        _currentVoterPool = voters;
         _expectedVotersCount = voters.Count;
 
         if (!_hardcoreVotingActive)
@@ -382,23 +407,63 @@ public sealed class HotseatCoordinator
             _uiTriggerVoteRequested = false;
 
             int? triggerPlayer = uiTriggered ? 0 : DetectVoteTrigger(enabled, calibrated, elapsedMs);
-            if (triggerPlayer.HasValue && (uiTriggered || (_totalElapsedMs - _lastVoteEndedMs) >= 400))
+            if (triggerPlayer.HasValue)
             {
-                BeginHardcoreVote(enabled, calibrated, triggerPlayer.Value);
+                if (!uiTriggered && triggerPlayer.Value != _activePlayerNumber)
+                {
+                    if (_config.VoteTriggerPermission == VoteTriggerPermission.ActivePlayerOnly)
+                    {
+                        if (_totalElapsedMs - _lastVoteDeniedToastMs >= 1500)
+                        {
+                            _lastVoteDeniedToastMs = _totalElapsedMs;
+                            blockedToast = $"仅当前控场 ({GetPlayerDisplayName(_activePlayerNumber)}) 可发起投票";
+                        }
+                        return null;
+                    }
+
+                    int cooldownMs = Math.Max(0, _config.SpectatorVoteCooldownMs);
+                    if (cooldownMs > 0 &&
+                        _lastSpectatorVoteTriggerMs.TryGetValue(triggerPlayer.Value, out long lastSpecMs) &&
+                        (_totalElapsedMs - lastSpecMs) < cooldownMs)
+                    {
+                        if (_totalElapsedMs - _lastVoteDeniedToastMs >= 1200)
+                        {
+                            _lastVoteDeniedToastMs = _totalElapsedMs;
+                            double remSec = (cooldownMs - (_totalElapsedMs - lastSpecMs)) / 1000.0;
+                            blockedToast = $"{GetPlayerDisplayName(triggerPlayer.Value)} 发起投票冷却中 ({remSec:0.0}s)";
+                        }
+                        return null;
+                    }
+                }
+
+                if (uiTriggered || (_totalElapsedMs - _lastVoteEndedMs) >= 400)
+                {
+                    if (!uiTriggered && triggerPlayer.Value != _activePlayerNumber)
+                    {
+                        _lastSpectatorVoteTriggerMs[triggerPlayer.Value] = _totalElapsedMs;
+                    }
+                    BeginHardcoreVote(enabled, calibrated, triggerPlayer.Value);
+                }
             }
             return null;
         }
 
         // Already voting: allow manual re-trigger cancel after 350ms safety guard
+        // Only the active player or the vote initiator can cancel an ongoing vote.
         _voteElapsedMs += elapsedMs;
         if (_voteElapsedMs >= 350)
         {
             int? cancelPlayer = DetectVoteTrigger(enabled, calibrated, elapsedMs);
             if (cancelPlayer.HasValue)
             {
-                if (cancelPlayer.Value > 0)
-                    _suppressBackStartUntilRelease.Add(cancelPlayer.Value);
-                return CancelHardcoreVoteInternal(fromUi: false);
+                bool canCancel = cancelPlayer.Value == _activePlayerNumber ||
+                                 (_voteInitiatorPlayerNumber.HasValue && cancelPlayer.Value == _voteInitiatorPlayerNumber.Value);
+                if (canCancel)
+                {
+                    if (cancelPlayer.Value > 0)
+                        _suppressBackStartUntilRelease.Add(cancelPlayer.Value);
+                    return CancelHardcoreVoteInternal(fromUi: false);
+                }
             }
         }
 
@@ -500,6 +565,7 @@ public sealed class HotseatCoordinator
     {
         _hardcoreVotingActive = true;
         _voteElapsedMs = 0;
+        _voteInitiatorPlayerNumber = triggerPlayer > 0 ? triggerPlayer : null;
         _voteDurationMs = Math.Clamp(_config.HardcoreVoteDurationMs, 2000, 5000);
         _lockedVotes.Clear();
         _heldAtVoteStart.Clear();
@@ -523,6 +589,7 @@ public sealed class HotseatCoordinator
     private HardcoreVoteOutcome ResolveHardcoreVote(List<int> enabled, Dictionary<int, GamepadState> calibrated)
     {
         _hardcoreVotingActive = false;
+        _voteInitiatorPlayerNumber = null;
         _lastVoteEndedMs = _totalElapsedMs;
         MarkAnyHeldBackStartSuppressed(enabled, calibrated);
 
@@ -577,6 +644,7 @@ public sealed class HotseatCoordinator
     private HardcoreVoteOutcome CancelHardcoreVoteInternal(bool fromUi)
     {
         _hardcoreVotingActive = false;
+        _voteInitiatorPlayerNumber = null;
         _lastVoteEndedMs = _totalElapsedMs;
         _lockedVotes.Clear();
         _heldAtVoteStart.Clear();

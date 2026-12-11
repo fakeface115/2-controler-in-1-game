@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="In-Game Overlay"
-        Width="390"
-        Height="380"
+        Width="460"
+        Height="320"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -17,15 +17,15 @@
         <Border x:Name="UnlockOutline"
                 Visibility="Collapsed"
                 Background="#2218181B"
-                CornerRadius="10"
+                CornerRadius="12"
                 Cursor="SizeAll"
                 MouseLeftButtonDown="UnlockOutline_MouseLeftButtonDown">
             <Grid>
-                <Rectangle Stroke="#88FFFFFF" StrokeThickness="1.2" StrokeDashArray="4 3" RadiusX="10" RadiusY="10" />
+                <Rectangle Stroke="#99FFFFFF" StrokeThickness="1.2" StrokeDashArray="4 3" RadiusX="12" RadiusY="12" />
                 <TextBlock Text="拖动调整悬浮窗位置 · 再按 Ctrl+Shift+L 锁定"
                            Foreground="#F4F4F5"
                            FontFamily="Microsoft YaHei UI, Segoe UI"
-                           FontSize="11"
+                           FontSize="11.5"
                            FontWeight="SemiBold"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center" />
@@ -33,74 +33,171 @@
         </Border>
 
         <StackPanel x:Name="AnchorContainer"
-                    VerticalAlignment="Bottom"
-                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    HorizontalAlignment="Center"
                     Margin="8"
                     IsHitTestVisible="False">
 
-            <!-- Hardcore Voting Live Countdown + Lock-In Bubbles -->
+            <!-- State 1: Ultra-Slim Idle Dynamic Island (Always-on low-distraction turn badge) -->
+            <Border x:Name="ActiveTurnPill"
+                    Visibility="Visible"
+                    Background="#A8141418"
+                    BorderBrush="#403B82F6"
+                    BorderThickness="1"
+                    CornerRadius="14"
+                    Padding="11,4"
+                    Margin="0,0,0,6"
+                    HorizontalAlignment="Center">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="ActiveTurnDot" Width="7" Height="7" Fill="#3B82F6" VerticalAlignment="Center" Margin="0,0,7,0" />
+                    <TextBlock x:Name="TxtActiveTurnPlayer"
+                               Text="1P"
+                               Foreground="#F4F4F5"
+                               FontFamily="Microsoft YaHei UI, Segoe UI"
+                               FontSize="12"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center" />
+                    <TextBlock x:Name="TxtActiveTurnRole"
+                               Text=" 控场"
+                               Foreground="#A1A1AA"
+                               FontFamily="Microsoft YaHei UI, Segoe UI"
+                               FontSize="11"
+                               VerticalAlignment="Center" />
+                    <Border Background="#18FFFFFF" CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtActiveTurnMode"
+                                   Text="剧情热座"
+                                   Foreground="#D4D4D8"
+                                   FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI"
+                                   FontSize="10"
+                                   VerticalAlignment="Center" />
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- State 2: High-Contrast Baton Handoff Wake-Up Banner (2.8s pulse to alert distracted friends) -->
+            <Border x:Name="HandoffWakeBanner"
+                    Visibility="Collapsed"
+                    Background="#EB141418"
+                    BorderBrush="#3B82F6"
+                    BorderThickness="1.8"
+                    CornerRadius="12"
+                    Margin="0,0,0,6"
+                    HorizontalAlignment="Center"
+                    ClipToBounds="True">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="WakeBannerTransform" Y="-6" />
+                </Border.RenderTransform>
+                <StackPanel MinWidth="260">
+                    <!-- Top 3px glowing accent light-bar -->
+                    <Border x:Name="WakeAccentBar" Height="3" Background="#3B82F6" />
+                    <Grid Margin="14,8,14,9">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="WakePlayerBadge" Grid.Column="0" Background="#3B82F6" CornerRadius="5" Padding="7,2" Margin="0,0,9,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtWakePlayerTag" Text="2P" FontFamily="Consolas, Cascadia Mono" FontSize="12" FontWeight="Bold" Foreground="White" />
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtWakeHeadline"
+                                       Text="轮到 2P 接管！"
+                                       Foreground="#FFFFFF"
+                                       FontFamily="Microsoft YaHei UI, Segoe UI"
+                                       FontSize="15"
+                                       FontWeight="Bold" />
+                            <TextBlock x:Name="TxtWakeSubline"
+                                       Text="已交棒 · 请拿稳手柄"
+                                       Foreground="#D4D4D8"
+                                       FontFamily="Microsoft YaHei UI, Segoe UI"
+                                       FontSize="10.5"
+                                       Margin="0,1,0,0" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- State 3: Hardcore Voting Live Countdown + Pending Voter Callout -->
             <Border x:Name="HardcoreVotePill"
                     Visibility="Collapsed"
-                    Background="#C718181B"
-                    BorderBrush="#38F59E0B"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="11,8"
+                    Background="#E6141418"
+                    BorderBrush="#88F59E0B"
+                    BorderThickness="1.5"
+                    CornerRadius="10"
+                    Padding="13,9"
                     Margin="0,0,0,6"
-                    HorizontalAlignment="Right">
-                <StackPanel MinWidth="230">
+                    HorizontalAlignment="Center">
+                <StackPanel MinWidth="300">
                     <Grid Margin="0,0,0,5">
-                        <TextBlock x:Name="TxtHardcoreTimer"
-                                   Text="投票中 3.0s"
-                                   Foreground="#FBBF24"
-                                   FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI"
-                                   FontSize="12.5"
-                                   FontWeight="Bold" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtHardcoreInitiator"
+                                       Text=""
+                                       Foreground="#D4D4D8"
+                                       FontFamily="Microsoft YaHei UI, Segoe UI"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtHardcoreTimer"
+                                       Text="投票中 3.0s"
+                                       Foreground="#FBBF24"
+                                       FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI"
+                                       FontSize="13.5"
+                                       FontWeight="Bold"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
                         <TextBlock x:Name="TxtHardcoreLockedCount"
                                    Text="0/2 已锁"
                                    HorizontalAlignment="Right"
-                                   Foreground="#A1A1AA"
+                                   Foreground="#E4E4E7"
                                    FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI"
                                    FontSize="11.5"
+                                   FontWeight="SemiBold"
                                    VerticalAlignment="Center" />
                     </Grid>
                     <!-- Sleek 3px countdown progress bar -->
-                    <Border Height="3" Width="250" Background="#24FFFFFF" CornerRadius="1.5" HorizontalAlignment="Left" Margin="0,0,0,6">
-                        <Border x:Name="HardcoreProgressFill" Height="3" Width="250" Background="#FBBF24" CornerRadius="1.5" HorizontalAlignment="Left" />
+                    <Border Height="3" Width="300" Background="#24FFFFFF" CornerRadius="1.5" HorizontalAlignment="Left" Margin="0,0,0,6">
+                        <Border x:Name="HardcoreProgressFill" Height="3" Width="300" Background="#FBBF24" CornerRadius="1.5" HorizontalAlignment="Left" />
                     </Border>
-                    <WrapPanel x:Name="HardcoreGroupsWrap" Orientation="Horizontal" />
+                    <WrapPanel x:Name="HardcoreGroupsWrap" Orientation="Horizontal" Margin="0,0,0,2" />
+                    <TextBlock x:Name="TxtHardcorePending"
+                               Text="待锁: 1P 2P"
+                               Foreground="#FCA5A5"
+                               FontFamily="Microsoft YaHei UI, Segoe UI"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               Margin="0,2,0,0" />
                     <TextBlock x:Name="TxtHardcorePrompt"
                                Text="请按 A / B / X / Y 锁票（落子无悔）"
-                               Foreground="#D4D4D8"
+                               Foreground="#A1A1AA"
                                FontFamily="Microsoft YaHei UI, Segoe UI"
-                               FontSize="11"
+                               FontSize="10.5"
                                Margin="0,2,0,0" />
                 </StackPanel>
             </Border>
 
-            <!-- Soft Mode: Spectator Voting Bubbles ([A] 2P 4P | [B] 3P) -->
+            <!-- Soft Mode: Spectator Voting Bubbles ([A] 2P | [B] 3P) -->
             <Border x:Name="VoteBubblesPill"
                     Visibility="Collapsed"
-                    Background="#C718181B"
-                    BorderBrush="#24FFFFFF"
+                    Background="#D9141418"
+                    BorderBrush="#33FFFFFF"
                     BorderThickness="1"
-                    CornerRadius="8"
+                    CornerRadius="9"
                     Padding="10,6"
                     Margin="0,0,0,6"
-                    HorizontalAlignment="Right">
+                    HorizontalAlignment="Center">
                 <WrapPanel x:Name="VoteGroupsWrap" Orientation="Horizontal" />
             </Border>
 
-            <!-- Baton Handoff Toast & Resolution / System Toast -->
+            <!-- System / Resolution Toast -->
             <Border x:Name="ToastPill"
                     Visibility="Collapsed"
-                    Background="#C718181B"
-                    BorderBrush="#24FFFFFF"
+                    Background="#E0141418"
+                    BorderBrush="#33FFFFFF"
                     BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="11,6"
+                    CornerRadius="9"
+                    Padding="12,6"
                     Margin="0,0,0,6"
-                    HorizontalAlignment="Right">
+                    HorizontalAlignment="Center">
                 <StackPanel Orientation="Horizontal">
                     <Ellipse x:Name="ToastDot" Width="7" Height="7" Fill="#10B981" VerticalAlignment="Center" Margin="0,0,7,0" Visibility="Collapsed" />
                     <TextBlock x:Name="TxtToast"
@@ -112,8 +209,8 @@
                 </StackPanel>
             </Border>
 
-            <!-- Transient Keystroke Feed (Bottom-to-top, Max 5, 1.5s fade) -->
-            <StackPanel x:Name="FeedStack" Orientation="Vertical" HorizontalAlignment="Right" />
+            <!-- Optional Debug Transient Keystroke Feed (Off by default) -->
+            <StackPanel x:Name="FeedStack" Orientation="Vertical" HorizontalAlignment="Center" />
         </StackPanel>
     </Grid>
 </Window>

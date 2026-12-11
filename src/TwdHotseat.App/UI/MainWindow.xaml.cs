@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -14,14 +15,31 @@ namespace TwdHotseat.App.UI;
 
 public partial class MainWindow : Window
 {
-    private readonly MergerConfig _config = new();
+    private static readonly (OverlayAnchor Anchor, string Label)[] AnchorOptions =
+    [
+        (OverlayAnchor.TopCenter, "顶部居中 (灵动岛)"),
+        (OverlayAnchor.BottomRight, "右下角"),
+        (OverlayAnchor.BottomLeft, "左下角"),
+        (OverlayAnchor.TopRight, "右上角"),
+        (OverlayAnchor.TopLeft, "左上角"),
+        (OverlayAnchor.Custom, "自定义拖拽")
+    ];
+
+    private readonly MergerConfigStore _configStore = new();
+    private readonly MergerSettingsEnvelope _settingsEnvelope;
+    private MergerConfig _config;
+
     private readonly OverlayWindow _overlay = new();
     private readonly MergerRunner _runner;
     private readonly DispatcherTimer _uiRenderTimer;
+    private readonly DispatcherTimer _autoSaveTimer;
 
     private bool _suppressUiEvents;
     private bool _driversReady;
     private bool _hidProtected;
+    private bool _showAllPhysicalSlots;
+    private string _lastLayoutKey = string.Empty;
+    private string _lastOverlayStatusKey = string.Empty;
 
     private readonly WireframeControllerControl[] _wireControls;
     private readonly Border[] _playerCards;
@@ -38,17 +56,32 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        _wireControls = [WireP1, WireP2, WireP3, WireP4];
-        _playerCards = [CardP1, CardP2, CardP3, CardP4];
-        _tokenBadges = [TokenBadge1, TokenBadge2, TokenBadge3, TokenBadge4];
-        _metaTexts = [TxtMeta1, TxtMeta2, TxtMeta3, TxtMeta4];
-        _modelTexts = [TxtModel1, TxtModel2, TxtModel3, TxtModel4];
-        _slotButtons = [BtnSlot1, BtnSlot2, BtnSlot3, BtnSlot4];
-        _enableSwitches = [ChkEnable1, ChkEnable2, ChkEnable3, ChkEnable4];
-        _nickBoxes = [TxtNick1, TxtNick2, TxtNick3, TxtNick4];
+        _wireControls = [WireP1, WireP2, WireP3];
+        _playerCards = [CardP1, CardP2, CardP3];
+        _tokenBadges = [TokenBadge1, TokenBadge2, TokenBadge3];
+        _metaTexts = [TxtMeta1, TxtMeta2, TxtMeta3];
+        _modelTexts = [TxtModel1, TxtModel2, TxtModel3];
+        _slotButtons = [BtnSlot1, BtnSlot2, BtnSlot3];
+        _enableSwitches = [ChkEnable1, ChkEnable2, ChkEnable3];
+        _nickBoxes = [TxtNick1, TxtNick2, TxtNick3];
+
+        _settingsEnvelope = _configStore.Load();
+        _config = MergerConfigStore.CloneConfig(MergerConfigStore.GetActiveProfile(_settingsEnvelope).Config);
+
+        _autoSaveTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(350)
+        };
+        _autoSaveTimer.Tick += (_, _) =>
+        {
+            _autoSaveTimer.Stop();
+            SaveActiveProfileNow();
+        };
 
         InitializeCombos();
-        UpdateVotingControlsVisualState();
+        RefreshProfileCombo();
+        ApplyConfigToUi(_config);
+        UpdatePhysicalCardsLayout([0, 1]);
 
         var reader = new XInputControllerReader();
         var sink = new ViGEmOutputSink();
@@ -71,7 +104,10 @@ public partial class MainWindow : Window
             _suppressUiEvents = true;
             ChkOverlayEnabled.IsChecked = enabled;
             _suppressUiEvents = false;
+            _config.OverlayEnabled = enabled;
+            _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
             if (enabled && !_overlay.IsVisible) _overlay.Show();
+            ScheduleAutoSave();
         });
 
         _overlay.CustomPositionCommitted += (left, top) =>
@@ -80,9 +116,10 @@ public partial class MainWindow : Window
             _config.OverlayCustomLeft = left;
             _config.OverlayCustomTop = top;
             _suppressUiEvents = true;
-            CmbAnchor.SelectedIndex = (int)OverlayAnchor.Custom;
+            SelectAnchorInCombo(OverlayAnchor.Custom);
             _suppressUiEvents = false;
             _runner.UpdateConfig(_config);
+            ScheduleAutoSave();
         };
 
         // 60fps UI loop strictly decoupled from 250Hz polling thread
@@ -94,6 +131,7 @@ public partial class MainWindow : Window
 
         Loaded += (_, _) =>
         {
+            _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
             _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
             _overlay.Show();
 
@@ -104,6 +142,8 @@ public partial class MainWindow : Window
 
         Closing += (_, _) =>
         {
+            _autoSaveTimer.Stop();
+            SaveActiveProfileNow();
             _uiRenderTimer.Stop();
             _runner.Dispose();
             _overlay.Close();
@@ -114,23 +154,128 @@ public partial class MainWindow : Window
     {
         _suppressUiEvents = true;
 
-        CmbAnchor.Items.Add("右下角 (默认)");
-        CmbAnchor.Items.Add("左下角");
-        CmbAnchor.Items.Add("右上角");
-        CmbAnchor.Items.Add("左上角");
-        CmbAnchor.Items.Add("自定义拖拽");
+        CmbAnchor.Items.Clear();
+        foreach (var (_, label) in AnchorOptions)
+            CmbAnchor.Items.Add(label);
         CmbAnchor.SelectedIndex = 0;
 
+        CmbVoteTrigger.Items.Clear();
         CmbVoteTrigger.Items.Add("View+Start (防误触)");
         CmbVoteTrigger.Items.Add("长按 View (0.25s)");
         CmbVoteTrigger.Items.Add("单按 View");
         CmbVoteTrigger.SelectedIndex = 0;
 
+        CmbVotePermission.Items.Clear();
+        CmbVotePermission.Items.Add("仅当前控场可开投");
+        CmbVotePermission.Items.Add("全员可开投 (8s防刷)");
+        CmbVotePermission.SelectedIndex = 0;
+
+        CmbTieBreaker.Items.Clear();
         CmbTieBreaker.Items.Add("平票随机");
         CmbTieBreaker.Items.Add("控场优先");
         CmbTieBreaker.SelectedIndex = 0;
 
         _suppressUiEvents = false;
+    }
+
+    private void RefreshProfileCombo()
+    {
+        _suppressUiEvents = true;
+        CmbProfile.Items.Clear();
+        foreach (var profile in _settingsEnvelope.Profiles)
+            CmbProfile.Items.Add(profile.Name);
+
+        int activeIdx = _settingsEnvelope.Profiles.FindIndex(
+            p => string.Equals(p.Name, _settingsEnvelope.ActiveProfileName, StringComparison.Ordinal));
+        CmbProfile.SelectedIndex = activeIdx >= 0 ? activeIdx : 0;
+        BtnDeleteProfile.IsEnabled = _settingsEnvelope.Profiles.Count > 1;
+        _suppressUiEvents = false;
+    }
+
+    private void ApplyConfigToUi(MergerConfig cfg)
+    {
+        MergerConfigStore.NormalizeConfig(cfg);
+        _suppressUiEvents = true;
+
+        RadModeStory.IsChecked = cfg.Mode == ControlMode.StoryHotseat;
+        RadModeQte.IsChecked = cfg.Mode == ControlMode.QteRescue;
+        RadModeSplit.IsChecked = cfg.Mode == ControlMode.SplitKey;
+        RadModeFree.IsChecked = cfg.Mode == ControlMode.FreeMerge;
+
+        RadVoteHardcore.IsChecked = cfg.VotingMode == VotingMode.HardcoreLockIn;
+        RadVoteSoft.IsChecked = cfg.VotingMode == VotingMode.SoftSuggestion;
+        RadVoteOff.IsChecked = cfg.VotingMode == VotingMode.Disabled;
+
+        CmbVoteTrigger.SelectedIndex = Math.Clamp((int)cfg.VoteTrigger, 0, CmbVoteTrigger.Items.Count - 1);
+        CmbVotePermission.SelectedIndex = Math.Clamp((int)cfg.VoteTriggerPermission, 0, CmbVotePermission.Items.Count - 1);
+        CmbTieBreaker.SelectedIndex = Math.Clamp((int)cfg.TieBreakerRule, 0, CmbTieBreaker.Items.Count - 1);
+
+        double voteSec = Math.Clamp(cfg.HardcoreVoteDurationMs / 1000.0, 2.0, 5.0);
+        SliderVoteDuration.Value = voteSec;
+        TxtVoteDurationSec.Text = $"{voteSec:0.0}s";
+        ChkAllowDPadVote.IsChecked = cfg.AllowDPadVote;
+        ChkVoteLockHaptic.IsChecked = cfg.VoteLockHaptic || cfg.VoteOpenHaptic;
+
+        ChkAntiConsec.IsChecked = cfg.AntiConsecutivePass;
+        ChkHapticHandoff.IsChecked = cfg.HapticHandoff;
+        ChkOverlayEnabled.IsChecked = cfg.OverlayEnabled;
+        ChkOverlayIdleBadge.IsChecked = cfg.OverlayAlwaysShowActiveBadge;
+        ChkKeystrokeFeed.IsChecked = cfg.ShowKeystrokeFeed;
+
+        SliderDeadzone.Value = cfg.StickDeadzonePercent;
+        TxtDeadzonePct.Text = $"{cfg.StickDeadzonePercent}%";
+        SliderTrigger.Value = cfg.TriggerThresholdPercent;
+        TxtTriggerPct.Text = $"{cfg.TriggerThresholdPercent}%";
+        SelectAnchorInCombo(cfg.OverlayAnchor);
+
+        for (int i = 0; i < MergerConfig.MaxPhysicalPlayers && i < cfg.Players.Count; i++)
+        {
+            _enableSwitches[i].IsChecked = cfg.Players[i].Enabled;
+            _nickBoxes[i].Text = cfg.Players[i].EffectiveName;
+        }
+
+        _suppressUiEvents = false;
+        UpdateVotingControlsVisualState();
+    }
+
+    private void SelectAnchorInCombo(OverlayAnchor anchor)
+    {
+        int idx = Array.FindIndex(AnchorOptions, x => x.Anchor == anchor);
+        CmbAnchor.SelectedIndex = idx >= 0 ? idx : 0;
+    }
+
+    private void ScheduleAutoSave()
+    {
+        if (TxtSaveIndicator is not null)
+        {
+            TxtSaveIndicator.Text = "保存中...";
+            TxtSaveIndicator.Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+        }
+
+        _autoSaveTimer.Stop();
+        _autoSaveTimer.Start();
+    }
+
+    private void SaveActiveProfileNow()
+    {
+        try
+        {
+            MergerConfigStore.UpsertProfile(_settingsEnvelope, _settingsEnvelope.ActiveProfileName, _config, setActive: true);
+            _configStore.Save(_settingsEnvelope);
+            if (TxtSaveIndicator is not null)
+            {
+                TxtSaveIndicator.Text = "已自动保存";
+                TxtSaveIndicator.Foreground = new SolidColorBrush(Color.FromRgb(0x10, 0xB9, 0x81));
+            }
+        }
+        catch
+        {
+            if (TxtSaveIndicator is not null)
+            {
+                TxtSaveIndicator.Text = "保存失败";
+                TxtSaveIndicator.Foreground = new SolidColorBrush(Color.FromRgb(0xE0, 0x5A, 0x47));
+            }
+        }
     }
 
     private void UpdateVotingControlsVisualState()
@@ -153,26 +298,104 @@ public partial class MainWindow : Window
             return;
         }
 
+        string permPrefix = _config.VoteTriggerPermission == VoteTriggerPermission.ActivePlayerOnly ? "仅控场" : "全员";
         TxtVoteTriggerHint.Text = _config.VotingMode switch
         {
             VotingMode.HardcoreLockIn => _config.VoteTrigger switch
             {
-                VoteTriggerKind.ViewPlusStart => "按 View+Start 开投",
-                VoteTriggerKind.ViewHold => "长按 View 0.25s 开投",
-                _ => "单按 View 开投"
+                VoteTriggerKind.ViewPlusStart => $"{permPrefix}按 View+Start 开投",
+                VoteTriggerKind.ViewHold => $"{permPrefix}长按 View 开投",
+                _ => $"{permPrefix}单按 View 开投"
             },
             VotingMode.SoftSuggestion => "观众按 A/B/X/Y 发送气泡",
             _ => "投票功能已关闭"
         };
     }
 
+    private void UpdatePhysicalCardsLayout(List<int> visibleIndices)
+    {
+        string key = $"{_showAllPhysicalSlots}:{string.Join(",", visibleIndices)}";
+        if (key == _lastLayoutKey)
+            return;
+        _lastLayoutKey = key;
+
+        EmptyControllersCard.Visibility = visibleIndices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        for (int i = 0; i < _playerCards.Length; i++)
+        {
+            _playerCards[i].Visibility = Visibility.Collapsed;
+        }
+
+        if (visibleIndices.Count == 1)
+        {
+            var card = _playerCards[visibleIndices[0]];
+            card.Visibility = Visibility.Visible;
+            Grid.SetRow(card, 0);
+            Grid.SetRowSpan(card, 2);
+            Grid.SetColumn(card, 0);
+            Grid.SetColumnSpan(card, 2);
+            card.Margin = new Thickness(0);
+        }
+        else if (visibleIndices.Count == 2)
+        {
+            var top = _playerCards[visibleIndices[0]];
+            top.Visibility = Visibility.Visible;
+            Grid.SetRow(top, 0);
+            Grid.SetRowSpan(top, 1);
+            Grid.SetColumn(top, 0);
+            Grid.SetColumnSpan(top, 2);
+            top.Margin = new Thickness(0, 0, 0, 6);
+
+            var bottom = _playerCards[visibleIndices[1]];
+            bottom.Visibility = Visibility.Visible;
+            Grid.SetRow(bottom, 1);
+            Grid.SetRowSpan(bottom, 1);
+            Grid.SetColumn(bottom, 0);
+            Grid.SetColumnSpan(bottom, 2);
+            bottom.Margin = new Thickness(0, 6, 0, 0);
+        }
+        else if (visibleIndices.Count >= 3)
+        {
+            var c0 = _playerCards[visibleIndices[0]];
+            c0.Visibility = Visibility.Visible;
+            Grid.SetRow(c0, 0);
+            Grid.SetRowSpan(c0, 1);
+            Grid.SetColumn(c0, 0);
+            Grid.SetColumnSpan(c0, 1);
+            c0.Margin = new Thickness(0, 0, 6, 6);
+
+            var c1 = _playerCards[visibleIndices[1]];
+            c1.Visibility = Visibility.Visible;
+            Grid.SetRow(c1, 0);
+            Grid.SetRowSpan(c1, 1);
+            Grid.SetColumn(c1, 1);
+            Grid.SetColumnSpan(c1, 1);
+            c1.Margin = new Thickness(6, 0, 0, 6);
+
+            var c2 = _playerCards[visibleIndices[2]];
+            c2.Visibility = Visibility.Visible;
+            Grid.SetRow(c2, 1);
+            Grid.SetRowSpan(c2, 1);
+            Grid.SetColumn(c2, 0);
+            Grid.SetColumnSpan(c2, 2);
+            c2.Margin = new Thickness(0, 6, 0, 0);
+        }
+    }
+
     private void OnUiRenderTick(object? sender, EventArgs e)
     {
-        if (WindowState == WindowState.Minimized || !IsVisible)
-            return;
-
         var snap = _runner.LatestSnapshot;
         if (snap is null) return;
+
+        // Always keep the in-game Dynamic Island turn badge in sync even if main window is minimized
+        string overlayKey = $"{snap.ActivePlayerNumber}|{snap.ActivePlayerName}|{snap.Mode}|{snap.IsMergingPaused}";
+        if (overlayKey != _lastOverlayStatusKey)
+        {
+            _lastOverlayStatusKey = overlayKey;
+            _overlay.UpdateActiveTurnIndicator(snap.ActivePlayerNumber, snap.ActivePlayerName, snap.Mode, snap.IsMergingPaused);
+        }
+
+        if (WindowState == WindowState.Minimized || !IsVisible)
+            return;
 
         // Top Header Readouts
         TxtHeaderTelemetry.Text = $"总延迟: {snap.LatencyMs:0.0}ms | 采样率: {snap.SampleRateHz}Hz";
@@ -196,14 +419,18 @@ public partial class MainWindow : Window
             TxtVirtualStatus.Text = "预览模式 · 请先安装 ViGEmBus 驱动";
         }
 
-        // 4 Physical Controller Cards + nickname lookup
-        int activeCount = 0;
-        var playerNames = new Dictionary<int, string>(4);
-        for (int i = 0; i < 4 && i < snap.Players.Count; i++)
+        // Up to 3 Physical Controller Cards + adaptive visibility
+        int connectedCount = 0;
+        var visibleIndices = new List<int>(MergerConfig.MaxPhysicalPlayers);
+        var playerNames = new Dictionary<int, string>(MergerConfig.MaxPhysicalPlayers);
+
+        for (int i = 0; i < MergerConfig.MaxPhysicalPlayers && i < snap.Players.Count; i++)
         {
             var p = snap.Players[i];
             playerNames[p.PlayerNumber] = p.Nickname;
-            if (p.Enabled && p.IsConnected) activeCount++;
+            if (p.IsConnected) connectedCount++;
+            if (_showAllPhysicalSlots || p.IsConnected)
+                visibleIndices.Add(i);
 
             _wireControls[i].SetLabelStyle(p.LabelStyle);
             _wireControls[i].UpdatePhysicalState(p.CalibratedState, p.PlayerNumber, showCoordinates: true);
@@ -218,10 +445,12 @@ public partial class MainWindow : Window
             _metaTexts[i].Text = p.IsConnected
                 ? $"{p.LatencyMs:0.0}ms | {p.Battery.DisplayText}"
                 : "离线 | --";
-            _modelTexts[i].Text = p.Enabled ? p.ModelName : "已禁用";
+            _modelTexts[i].Text = p.Enabled ? p.ModelName : (p.IsConnected ? $"{p.ModelName} (已禁用)" : "已禁用");
             _slotButtons[i].Content = p.XInputSlot >= 0 ? $"接口 {p.XInputSlot + 1}" : "未分配";
         }
-        TxtPhysicalCountSummary.Text = $"已连接 {activeCount} 只 · 250Hz";
+
+        UpdatePhysicalCardsLayout(visibleIndices);
+        TxtPhysicalCountSummary.Text = $"已连接 {connectedCount}/{MergerConfig.MaxPhysicalPlayers} · 250Hz";
 
         // Virtual Output Monitor + Nickname-aware Provenance Tags
         VirtualOutputMonitor.UpdateVirtualMergedState(snap.VirtualOutput, playerNames);
@@ -269,7 +498,7 @@ public partial class MainWindow : Window
             }
         }
 
-        // Timeline rendering (4 horizontal tracks over last 5000ms)
+        // Timeline rendering (3 horizontal tracks over last 5000ms)
         RenderTimeline(snap.RecentTimelinePulses);
     }
 
@@ -281,9 +510,9 @@ public partial class MainWindow : Window
 
         long newestMs = pulses.Count > 0 ? pulses[^1].TimestampMs : 0;
         long windowStart = newestMs - 5000;
-        double trackHeight = h / 4.0;
+        double trackHeight = h / MergerConfig.MaxPhysicalPlayers;
 
-        var visible = pulses.Where(p => p.TimestampMs >= windowStart).ToList();
+        var visible = pulses.Where(p => p.TimestampMs >= windowStart && p.PlayerNumber is >= 1 and <= MergerConfig.MaxPhysicalPlayers).ToList();
         EnsureTimelinePool(visible.Count);
 
         for (int i = 0; i < _timelinePool.Count; i++)
@@ -319,6 +548,118 @@ public partial class MainWindow : Window
         }
     }
 
+    // ==================== PROFILE SWITCHING & SAVE-AS ====================
+
+    private void CmbProfile_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _runner is null || CmbProfile.SelectedItem is not string profileName)
+            return;
+
+        // Flush any unsaved edits on the previous profile before switching
+        _autoSaveTimer.Stop();
+        SaveActiveProfileNow();
+
+        _settingsEnvelope.ActiveProfileName = profileName;
+        var selected = MergerConfigStore.GetActiveProfile(_settingsEnvelope);
+        _config = MergerConfigStore.CloneConfig(selected.Config);
+
+        ApplyConfigToUi(_config);
+        _runner.UpdateConfig(_config);
+        _runner.AutoAssignPhysicalSlots();
+
+        _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
+        _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
+        _overlay.UpdateSpectatorVotes([]);
+        _overlay.UpdateHardcoreVote(null);
+        _lastOverlayStatusKey = string.Empty;
+
+        _configStore.Save(_settingsEnvelope);
+        if (_config.OverlayEnabled)
+        {
+            _overlay.ShowToast(new OverlayToastEvent($"已切换配置: {selected.Name}", OverlayToastTone.Info, 1300));
+        }
+    }
+
+    private void BtnSaveProfileAs_Click(object sender, RoutedEventArgs e)
+    {
+        TxtNewProfileName.Text = $"{_settingsEnvelope.ActiveProfileName} 副本";
+        PanelSaveProfileAs.Visibility = Visibility.Visible;
+        TxtNewProfileName.Focus();
+        TxtNewProfileName.SelectAll();
+    }
+
+    private void BtnConfirmSaveProfileAs_Click(object sender, RoutedEventArgs e)
+    {
+        CommitSaveProfileAs();
+    }
+
+    private void BtnCancelSaveProfileAs_Click(object sender, RoutedEventArgs e)
+    {
+        PanelSaveProfileAs.Visibility = Visibility.Collapsed;
+    }
+
+    private void TxtNewProfileName_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            CommitSaveProfileAs();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            PanelSaveProfileAs.Visibility = Visibility.Collapsed;
+            e.Handled = true;
+        }
+    }
+
+    private void CommitSaveProfileAs()
+    {
+        string name = TxtNewProfileName.Text.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        MergerConfigStore.UpsertProfile(_settingsEnvelope, name, _config, setActive: true);
+        _configStore.Save(_settingsEnvelope);
+        RefreshProfileCombo();
+        PanelSaveProfileAs.Visibility = Visibility.Collapsed;
+
+        if (TxtSaveIndicator is not null)
+        {
+            TxtSaveIndicator.Text = "已另存配置";
+            TxtSaveIndicator.Foreground = new SolidColorBrush(Color.FromRgb(0x10, 0xB9, 0x81));
+        }
+    }
+
+    private void BtnDeleteProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settingsEnvelope.Profiles.Count <= 1)
+            return;
+
+        string currentName = _settingsEnvelope.ActiveProfileName;
+        if (!MergerConfigStore.DeleteProfile(_settingsEnvelope, currentName))
+            return;
+
+        _configStore.Save(_settingsEnvelope);
+        var next = MergerConfigStore.GetActiveProfile(_settingsEnvelope);
+        _config = MergerConfigStore.CloneConfig(next.Config);
+
+        RefreshProfileCombo();
+        ApplyConfigToUi(_config);
+        _runner.UpdateConfig(_config);
+        _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
+        _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
+        _lastOverlayStatusKey = string.Empty;
+    }
+
+    private void BtnToggleShowAllSlots_Click(object sender, RoutedEventArgs e)
+    {
+        _showAllPhysicalSlots = !_showAllPhysicalSlots;
+        BtnToggleShowAllSlots.Content = _showAllPhysicalSlots ? "自动精简" : "显示全部(3)";
+        _lastLayoutKey = string.Empty;
+    }
+
+    // ==================== MODE & VOTING HANDLERS ====================
+
     private void ModeRadio_Checked(object sender, RoutedEventArgs e)
     {
         if (_suppressUiEvents || _runner is null) return;
@@ -336,6 +677,7 @@ public partial class MainWindow : Window
 
         UpdateVotingControlsVisualState();
         _runner.UpdateConfig(_config);
+        ScheduleAutoSave();
     }
 
     private void VotingMode_Changed(object sender, RoutedEventArgs e)
@@ -350,6 +692,7 @@ public partial class MainWindow : Window
         _overlay.UpdateHardcoreVote(null);
         UpdateVotingControlsVisualState();
         _runner.UpdateConfig(_config);
+        ScheduleAutoSave();
     }
 
     private void VoteOptions_Changed(object sender, RoutedEventArgs e)
@@ -358,6 +701,9 @@ public partial class MainWindow : Window
 
         if (CmbVoteTrigger.SelectedIndex >= 0)
             _config.VoteTrigger = (VoteTriggerKind)CmbVoteTrigger.SelectedIndex;
+
+        if (CmbVotePermission.SelectedIndex >= 0)
+            _config.VoteTriggerPermission = (VoteTriggerPermission)CmbVotePermission.SelectedIndex;
 
         if (CmbTieBreaker.SelectedIndex >= 0)
             _config.TieBreakerRule = (VoteTieBreakerRule)CmbTieBreaker.SelectedIndex;
@@ -370,6 +716,7 @@ public partial class MainWindow : Window
 
         UpdateVotingControlsVisualState();
         _runner.UpdateConfig(_config);
+        ScheduleAutoSave();
     }
 
     private void BtnStartHardcoreVote_Click(object sender, RoutedEventArgs e)
@@ -381,7 +728,7 @@ public partial class MainWindow : Window
     {
         if (_suppressUiEvents || _runner is null) return;
 
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < MergerConfig.MaxPhysicalPlayers && i < _config.Players.Count; i++)
         {
             _config.Players[i].Enabled = _enableSwitches[i].IsChecked == true;
             string nick = _nickBoxes[i].Text.Trim();
@@ -390,6 +737,7 @@ public partial class MainWindow : Window
 
         _runner.AutoAssignPhysicalSlots();
         _runner.UpdateConfig(_config);
+        ScheduleAutoSave();
     }
 
     private void BtnCycleSlot_Click(object sender, RoutedEventArgs e)
@@ -407,6 +755,7 @@ public partial class MainWindow : Window
             if (p.XInputSlot != virt) break;
         }
         _runner.UpdateConfig(_config);
+        ScheduleAutoSave();
     }
 
     private void BtnManualBatonPass_Click(object sender, RoutedEventArgs e)
@@ -425,6 +774,7 @@ public partial class MainWindow : Window
 
         _config.AntiConsecutivePass = ChkAntiConsec.IsChecked == true;
         _config.HapticHandoff = ChkHapticHandoff.IsChecked == true;
+        _config.OverlayAlwaysShowActiveBadge = ChkOverlayIdleBadge.IsChecked == true;
         _config.ShowKeystrokeFeed = ChkKeystrokeFeed.IsChecked == true;
         _config.StickDeadzonePercent = (int)SliderDeadzone.Value;
         _config.TriggerThresholdPercent = (int)SliderTrigger.Value;
@@ -432,7 +782,9 @@ public partial class MainWindow : Window
         TxtDeadzonePct.Text = $"{_config.StickDeadzonePercent}%";
         TxtTriggerPct.Text = $"{_config.TriggerThresholdPercent}%";
 
+        _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
         _runner.UpdateConfig(_config);
+        ScheduleAutoSave();
     }
 
     private void OverlaySettings_Changed(object sender, RoutedEventArgs e)
@@ -441,19 +793,24 @@ public partial class MainWindow : Window
         bool next = ChkOverlayEnabled.IsChecked == true;
         _config.OverlayEnabled = next;
         _runner.UpdateConfig(_config);
+        _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
         if (next && !_overlay.IsVisible) _overlay.Show();
         _overlay.ShowToast(new OverlayToastEvent(
             next ? "悬浮窗已开启" : "悬浮窗已关闭",
             next ? OverlayToastTone.Success : OverlayToastTone.Neutral,
             1000));
+        ScheduleAutoSave();
     }
 
     private void OverlayAnchor_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_suppressUiEvents || _runner is null || CmbAnchor.SelectedIndex < 0) return;
-        _config.OverlayAnchor = (OverlayAnchor)CmbAnchor.SelectedIndex;
+        if (_suppressUiEvents || _runner is null || CmbAnchor.SelectedIndex < 0 || CmbAnchor.SelectedIndex >= AnchorOptions.Length)
+            return;
+
+        _config.OverlayAnchor = AnchorOptions[CmbAnchor.SelectedIndex].Anchor;
         _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
         _runner.UpdateConfig(_config);
+        ScheduleAutoSave();
     }
 
     private void BtnToggleUnlockOverlay_Click(object sender, RoutedEventArgs e)

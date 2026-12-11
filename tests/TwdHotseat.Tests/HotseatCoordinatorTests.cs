@@ -285,4 +285,93 @@ public class HotseatCoordinatorTests
         Assert.Equal("小明", events[0].PlayerLabel);
         Assert.Equal("X", events[0].DisplayKeycap);
     }
+
+    [Fact]
+    public void HardcoreVoting_ActivePlayerOnlyPermission_BlocksSpectatorTrigger()
+    {
+        var cfg = CreateThreePlayerConfig();
+        cfg.VotingMode = VotingMode.HardcoreLockIn;
+        cfg.VoteTrigger = VoteTriggerKind.ViewPlusStart;
+        cfg.VoteTriggerPermission = VoteTriggerPermission.ActivePlayerOnly;
+        cfg.Players[0].Nickname = "小明";
+        cfg.Players[1].Nickname = "小红";
+        cfg.Players[2].Nickname = "阿强";
+
+        var coord = new HotseatCoordinator(cfg);
+        var triggerCombo = GamepadState.Neutral.WithButton(GamepadButtons.Back | GamepadButtons.Start, true);
+
+        // 2P (spectator) tries to open vote while 1P is active -> MUST be blocked without freezing 1P's A press!
+        var blocked = coord.Step(new Dictionary<int, GamepadState>
+        {
+            [1] = GamepadState.Neutral.WithButton(GamepadButtons.A, true),
+            [2] = triggerCombo
+        }, 10);
+
+        Assert.Null(blocked.HardcoreVote);
+        Assert.True(blocked.OutputFrame.Output.HasButton(GamepadButtons.A));
+        Assert.NotNull(blocked.BlockedPassToast);
+        Assert.Contains("小明", blocked.BlockedPassToast);
+
+        // Release and have active 1P trigger -> opens cleanly with initiator & pending voters populated
+        coord.Step(new Dictionary<int, GamepadState>(), 10);
+        var opened = coord.Step(new Dictionary<int, GamepadState> { [1] = triggerCombo }, 10);
+
+        Assert.NotNull(opened.HardcoreVote);
+        Assert.Equal(1, opened.HardcoreVote!.InitiatorPlayerNumber);
+        Assert.Equal("小明", opened.HardcoreVote.InitiatorName);
+        Assert.Equal(["小明", "小红", "阿强"], opened.HardcoreVote.PendingVoterNames);
+    }
+
+    [Fact]
+    public void HardcoreVoting_AllPlayersPermission_AllowsSpectatorWithCooldownAndTracksPendingVoters()
+    {
+        var cfg = CreateThreePlayerConfig();
+        cfg.VotingMode = VotingMode.HardcoreLockIn;
+        cfg.VoteTrigger = VoteTriggerKind.ViewPlusStart;
+        cfg.VoteTriggerPermission = VoteTriggerPermission.AllPlayers;
+        cfg.SpectatorVoteCooldownMs = 8000;
+        cfg.VoteStartGraceMs = 0;
+        cfg.Players[0].Nickname = "小明";
+        cfg.Players[1].Nickname = "小红";
+        cfg.Players[2].Enabled = false;
+
+        var coord = new HotseatCoordinator(cfg);
+        var triggerCombo = GamepadState.Neutral.WithButton(GamepadButtons.Back | GamepadButtons.Start, true);
+
+        // 2P (spectator) opens vote -> succeeds!
+        var opened = coord.Step(new Dictionary<int, GamepadState> { [2] = triggerCombo }, 10);
+        Assert.NotNull(opened.HardcoreVote);
+        Assert.Equal(2, opened.HardcoreVote!.InitiatorPlayerNumber);
+        Assert.Equal("小红", opened.HardcoreVote.InitiatorName);
+        Assert.Equal(["小明", "小红"], opened.HardcoreVote.PendingVoterNames);
+
+        // Release, then 1P locks A -> pending list narrows to only 小红
+        coord.Step(new Dictionary<int, GamepadState>(), 10);
+        var afterP1 = coord.Step(new Dictionary<int, GamepadState>
+        {
+            [1] = GamepadState.Neutral.WithButton(GamepadButtons.A, true)
+        }, 10);
+        Assert.Equal(["小红"], afterP1.HardcoreVote!.PendingVoterNames);
+
+        // 2P locks A -> resolves early
+        var resolved = coord.Step(new Dictionary<int, GamepadState>
+        {
+            [2] = GamepadState.Neutral.WithButton(GamepadButtons.A, true)
+        }, 10);
+        Assert.NotNull(resolved.HardcoreOutcome);
+
+        // Let execute pulse and 400ms global guard pass (1000ms < 8000ms spectator cooldown)
+        coord.Step(new Dictionary<int, GamepadState>(), 1000);
+
+        // 2P tries to spam another vote immediately -> blocked by spectator cooldown!
+        var spamBlocked = coord.Step(new Dictionary<int, GamepadState> { [2] = triggerCombo }, 10);
+        Assert.Null(spamBlocked.HardcoreVote);
+        Assert.NotNull(spamBlocked.BlockedPassToast);
+        Assert.Contains("冷却", spamBlocked.BlockedPassToast);
+
+        // Release and wait out the remaining cooldown -> 2P can trigger again
+        coord.Step(new Dictionary<int, GamepadState>(), 7500);
+        var allowedAgain = coord.Step(new Dictionary<int, GamepadState> { [2] = triggerCombo }, 10);
+        Assert.NotNull(allowedAgain.HardcoreVote);
+    }
 }

@@ -19,8 +19,8 @@ public partial class OverlayWindow : Window
     private const int WsExToolWindow = 0x80;
     private const int WsExNoActivate = 0x08000000;
     private const int GwlExStyle = -20;
-    private const double EdgeMargin = 24.0;
-    private const double ProgressBarWidth = 250.0;
+    private const double EdgeMargin = 18.0;
+    private const double ProgressBarWidth = 300.0;
 
     [DllImport("user32.dll")]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
@@ -46,11 +46,16 @@ public partial class OverlayWindow : Window
 
     private IntPtr _hwnd;
     private bool _isUnlocked;
+    private bool _overlayEnabled = true;
+    private bool _alwaysShowActiveBadge = true;
+    private bool _hardcoreVoteActive;
+    private long _wakeBannerExpiresAtMs;
+    private bool _wakeBannerActive;
     private long _toastExpiresAtMs;
     private bool _toastActive;
     private long _voteExpiresAtMs;
     private bool _votesActive;
-    private OverlayAnchor _anchor = OverlayAnchor.BottomRight;
+    private OverlayAnchor _anchor = OverlayAnchor.TopCenter;
 
     public event Action<double, double>? CustomPositionCommitted;
 
@@ -74,6 +79,45 @@ public partial class OverlayWindow : Window
         };
     }
 
+    public void ConfigureVisibility(bool overlayEnabled, bool alwaysShowActiveBadge)
+    {
+        _overlayEnabled = overlayEnabled;
+        _alwaysShowActiveBadge = alwaysShowActiveBadge;
+        RefreshIdlePillVisibility();
+    }
+
+    public void UpdateActiveTurnIndicator(int activePlayerNumber, string activePlayerName, ControlMode mode, bool isPaused)
+    {
+        string display = string.IsNullOrWhiteSpace(activePlayerName) ? $"{activePlayerNumber}P" : TrimLabel(activePlayerName, 10);
+
+        if (isPaused)
+        {
+            var slate = Color.FromRgb(0x94, 0xA3, 0xB8);
+            ActiveTurnDot.Fill = new SolidColorBrush(slate);
+            ActiveTurnPill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, slate.R, slate.G, slate.B));
+            TxtActiveTurnPlayer.Text = "已暂停";
+            TxtActiveTurnRole.Text = " · Ctrl+Shift+M 恢复";
+            TxtActiveTurnMode.Text = FormatModeShort(mode);
+        }
+        else
+        {
+            var color = GetMorandiPlayerColor(activePlayerNumber);
+            ActiveTurnDot.Fill = new SolidColorBrush(color);
+            ActiveTurnPill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, color.R, color.G, color.B));
+            TxtActiveTurnPlayer.Text = display;
+            TxtActiveTurnRole.Text = mode == ControlMode.FreeMerge ? " 合并中" : " 控场";
+            TxtActiveTurnMode.Text = FormatModeShort(mode);
+        }
+
+        RefreshIdlePillVisibility();
+    }
+
+    private void RefreshIdlePillVisibility()
+    {
+        bool showIdle = _overlayEnabled && _alwaysShowActiveBadge && !_wakeBannerActive && !_hardcoreVoteActive;
+        ActiveTurnPill.Visibility = showIdle ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     public void ApplyAnchorPosition(OverlayAnchor anchor, double customLeft, double customTop)
     {
         _anchor = anchor;
@@ -81,6 +125,11 @@ public partial class OverlayWindow : Window
 
         switch (anchor)
         {
+            case OverlayAnchor.TopCenter:
+                Left = area.Left + (area.Width - Width) / 2.0;
+                Top = area.Top + 12.0;
+                SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Center);
+                break;
             case OverlayAnchor.TopLeft:
                 Left = area.Left + EdgeMargin;
                 Top = area.Top + EdgeMargin;
@@ -99,7 +148,7 @@ public partial class OverlayWindow : Window
             case OverlayAnchor.Custom when customLeft >= 0 && customTop >= 0:
                 Left = Math.Clamp(customLeft, area.Left, area.Right - Width);
                 Top = Math.Clamp(customTop, area.Top, area.Bottom - Height);
-                SetStackAlignment(VerticalAlignment.Bottom, HorizontalAlignment.Right);
+                SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Center);
                 break;
             case OverlayAnchor.BottomRight:
             default:
@@ -114,6 +163,8 @@ public partial class OverlayWindow : Window
     {
         AnchorContainer.VerticalAlignment = v;
         AnchorContainer.HorizontalAlignment = h;
+        ActiveTurnPill.HorizontalAlignment = h;
+        HandoffWakeBanner.HorizontalAlignment = h;
         FeedStack.HorizontalAlignment = h;
         ToastPill.HorizontalAlignment = h;
         VoteBubblesPill.HorizontalAlignment = h;
@@ -137,7 +188,7 @@ public partial class OverlayWindow : Window
         }
     }
 
-    // Event Type 1: Transient Keystroke Feed
+    // Optional Debug Keystroke Feed (off by default)
     public void PushKeystroke(OverlayKeystrokeEvent ev)
     {
         long nowMs = _clock.ElapsedMilliseconds;
@@ -167,20 +218,40 @@ public partial class OverlayWindow : Window
         EnsurePruneTimerRunning();
     }
 
-    // Event Type 2: Baton Handoff Toast ("控制权 → 小明" in player's Morandi color for 1.5s)
+    // High-Contrast Baton Handoff Wake-Up Banner (2.8s pulse to wake up distracted players)
     public void ShowBatonHandoffToast(int newActivePlayerNumber, string? playerName = null)
     {
         string display = string.IsNullOrWhiteSpace(playerName) ? $"{newActivePlayerNumber}P" : TrimLabel(playerName, 12);
         var color = GetMorandiPlayerColor(newActivePlayerNumber);
-        ToastDot.Fill = new SolidColorBrush(color);
-        ToastDot.Visibility = Visibility.Visible;
-        TxtToast.Text = $"控制权 → {display}";
-        TxtToast.Foreground = new SolidColorBrush(color);
+        var brush = new SolidColorBrush(color);
 
-        ToastPill.Background = new SolidColorBrush(Color.FromArgb(0xC7, 0x18, 0x18, 0x1B));
-        ToastPill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, color.R, color.G, color.B));
+        WakeAccentBar.Background = brush;
+        WakePlayerBadge.Background = brush;
+        HandoffWakeBanner.BorderBrush = brush;
+        TxtWakePlayerTag.Text = $"{newActivePlayerNumber}P";
+        TxtWakeHeadline.Text = $"轮到 {display} 接管！";
+        TxtWakeSubline.Text = "已交棒 · 请拿稳手柄";
 
-        ShowToastVisualFor(1500);
+        HandoffWakeBanner.BeginAnimation(OpacityProperty, null);
+        WakeBannerTransform.BeginAnimation(TranslateTransform.YProperty, null);
+
+        HandoffWakeBanner.Visibility = Visibility.Visible;
+        _wakeBannerActive = true;
+        _wakeBannerExpiresAtMs = _clock.ElapsedMilliseconds + 2800;
+        RefreshIdlePillVisibility();
+
+        // Entrance slide + attention double-pulse synced with double haptic tap
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        WakeBannerTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-8, 0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+
+        var pulseAnim = new DoubleAnimationUsingKeyFrames();
+        pulseAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        pulseAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(130))));
+        pulseAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0.72, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(320))));
+        pulseAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(480))));
+        HandoffWakeBanner.BeginAnimation(OpacityProperty, pulseAnim);
+
+        EnsurePruneTimerRunning();
     }
 
     public void ShowToast(OverlayToastEvent toast)
@@ -195,38 +266,59 @@ public partial class OverlayWindow : Window
             _ => new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF5))
         };
 
-        ToastPill.Background = new SolidColorBrush(Color.FromArgb(0xC7, 0x18, 0x18, 0x1B));
-        ToastPill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+        ToastPill.Background = new SolidColorBrush(Color.FromArgb(0xE0, 0x14, 0x14, 0x18));
+        ToastPill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
 
         ShowToastVisualFor(toast.DurationMs);
     }
 
-    // Hardcore Voting Live Countdown & Lock-In Bubbles
+    // Hardcore Voting Live Countdown + Lock-In Bubbles + Pending Voter Callout
     public void UpdateHardcoreVote(HardcoreVoteSnapshot? snapshot)
     {
         if (snapshot is null || !snapshot.IsVoting)
         {
+            _hardcoreVoteActive = false;
             HardcoreVotePill.Visibility = Visibility.Collapsed;
+            RefreshIdlePillVisibility();
             return;
         }
+
+        _hardcoreVoteActive = true;
+        RefreshIdlePillVisibility();
 
         double remSec = Math.Max(0, snapshot.RemainingMs) / 1000.0;
         double ratio = snapshot.TotalMs > 0 ? Math.Clamp((double)snapshot.RemainingMs / snapshot.TotalMs, 0.0, 1.0) : 0.0;
 
+        TxtHardcoreInitiator.Text = !string.IsNullOrWhiteSpace(snapshot.InitiatorName)
+            ? $"{TrimLabel(snapshot.InitiatorName, 8)}发起 · "
+            : string.Empty;
         TxtHardcoreTimer.Text = $"投票中 {remSec:0.0}s";
         TxtHardcoreLockedCount.Text = $"{snapshot.LockedCount}/{snapshot.ExpectedVotersCount} 已锁";
         HardcoreProgressFill.Width = ProgressBarWidth * ratio;
 
         RenderVoteGroupsInto(HardcoreGroupsWrap, snapshot.LockedGroups, showLockGlyph: true);
-        TxtHardcorePrompt.Visibility = snapshot.LockedGroups.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         HardcoreGroupsWrap.Visibility = snapshot.LockedGroups.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
+        if (snapshot.PendingVoterNames is { Count: > 0 })
+        {
+            string pendingList = string.Join("、", snapshot.PendingVoterNames.Select(n => TrimLabel(n, 8)));
+            TxtHardcorePending.Text = $"待锁票: {pendingList}";
+            TxtHardcorePending.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            TxtHardcorePending.Visibility = Visibility.Collapsed;
+        }
+
+        TxtHardcorePrompt.Visibility = snapshot.LockedGroups.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         HardcoreVotePill.Visibility = Visibility.Visible;
     }
 
     public void ShowHardcoreVoteOutcome(HardcoreVoteOutcome outcome)
     {
+        _hardcoreVoteActive = false;
         HardcoreVotePill.Visibility = Visibility.Collapsed;
+        RefreshIdlePillVisibility();
 
         if (outcome.Cancelled)
         {
@@ -242,11 +334,11 @@ public partial class OverlayWindow : Window
 
         if (outcome.WasTieBreaker)
         {
-            ShowToast(new OverlayToastEvent($"平票随机 → [{outcome.WinningLabel}]", OverlayToastTone.Warning, 1500));
+            ShowToast(new OverlayToastEvent($"平票随机 → [{outcome.WinningLabel}]", OverlayToastTone.Warning, 1600));
             return;
         }
 
-        ShowToast(new OverlayToastEvent($"投票结果 → [{outcome.WinningLabel}]", OverlayToastTone.Success, 1500));
+        ShowToast(new OverlayToastEvent($"投票胜出 → [{outcome.WinningLabel}]", OverlayToastTone.Success, 1600));
     }
 
     // Soft Voting: Spectator Voting Bubbles ([A] 小明 小红 | [B] 3P)
@@ -290,7 +382,7 @@ public partial class OverlayWindow : Window
 
             var keycap = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
+                Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(6, 1, 6, 1),
                 Margin = new Thickness(0, 0, 5, 0),
@@ -345,6 +437,21 @@ public partial class OverlayWindow : Window
         foreach (long id in _buffer.PruneExpired(nowMs))
             FadeAndRemoveVisual(id, fast: false);
 
+        if (_wakeBannerActive && nowMs >= _wakeBannerExpiresAtMs)
+        {
+            _wakeBannerActive = false;
+            var fade = new DoubleAnimation(HandoffWakeBanner.Opacity, 0, TimeSpan.FromMilliseconds(220));
+            fade.Completed += (_, _) =>
+            {
+                if (!_wakeBannerActive)
+                {
+                    HandoffWakeBanner.Visibility = Visibility.Collapsed;
+                    RefreshIdlePillVisibility();
+                }
+            };
+            HandoffWakeBanner.BeginAnimation(OpacityProperty, fade);
+        }
+
         if (_toastActive && nowMs >= _toastExpiresAtMs)
         {
             _toastActive = false;
@@ -367,7 +474,7 @@ public partial class OverlayWindow : Window
             VoteBubblesPill.BeginAnimation(OpacityProperty, fade);
         }
 
-        if (_visualMap.Count == 0 && !_toastActive && !_votesActive)
+        if (_visualMap.Count == 0 && !_wakeBannerActive && !_toastActive && !_votesActive)
             _pruneTimer.Stop();
     }
 
@@ -390,7 +497,7 @@ public partial class OverlayWindow : Window
             Text = TrimLabel(item.PlayerLabel, 10),
             Foreground = playerBrush,
             FontFamily = new FontFamily("Consolas, Cascadia Mono, Microsoft YaHei UI"),
-            FontSize = 12.5,
+            FontSize = 12,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -399,7 +506,7 @@ public partial class OverlayWindow : Window
         {
             Text = " · ",
             Foreground = new SolidColorBrush(Color.FromRgb(0x71, 0x71, 0x7A)),
-            FontSize = 12.5,
+            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center
         };
 
@@ -408,7 +515,7 @@ public partial class OverlayWindow : Window
             Text = item.KeycapText,
             Foreground = new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF5)),
             FontFamily = new FontFamily("Consolas, Cascadia Mono, Microsoft YaHei UI"),
-            FontSize = 13,
+            FontSize = 12.5,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -417,7 +524,7 @@ public partial class OverlayWindow : Window
         {
             Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
             CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(7, 2, 7, 2),
+            Padding = new Thickness(6, 1.5, 6, 1.5),
             Child = keycapTxt
         };
 
@@ -427,10 +534,10 @@ public partial class OverlayWindow : Window
             Visibility = item.RepeatCount > 1 ? Visibility.Visible : Visibility.Collapsed,
             Foreground = new SolidColorBrush(Color.FromRgb(0xA1, 0xA1, 0xAA)),
             FontFamily = new FontFamily("Consolas, Cascadia Mono, Microsoft YaHei UI"),
-            FontSize = 11.5,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 0, 0)
+            Margin = new Thickness(5, 0, 0, 0)
         };
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -443,11 +550,11 @@ public partial class OverlayWindow : Window
         var transform = new TranslateTransform(0, 10);
         var root = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xC7, 0x18, 0x18, 0x1B)),
+            Background = new SolidColorBrush(Color.FromArgb(0xC7, 0x14, 0x14, 0x18)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 5, 10, 5),
+            Padding = new Thickness(9, 4, 9, 4),
             Margin = new Thickness(0, 4, 0, 0),
             HorizontalAlignment = FeedStack.HorizontalAlignment,
             Opacity = 0,
@@ -465,6 +572,15 @@ public partial class OverlayWindow : Window
             CounterText = counterTxt
         };
     }
+
+    private static string FormatModeShort(ControlMode mode) => mode switch
+    {
+        ControlMode.StoryHotseat => "剧情热座",
+        ControlMode.QteRescue => "QTE 救场",
+        ControlMode.SplitKey => "键位拆分",
+        ControlMode.FreeMerge => "自由合并",
+        _ => "热座"
+    };
 
     private static string TrimLabel(string text, int maxLen)
     {
