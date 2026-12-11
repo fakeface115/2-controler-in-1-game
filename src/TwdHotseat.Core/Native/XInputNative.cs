@@ -1,0 +1,135 @@
+using System.Runtime.InteropServices;
+using TwdHotseat.Core.Models;
+
+namespace TwdHotseat.Core.Native;
+
+public interface IControllerReader
+{
+    bool TryGetState(int userIndex, out GamepadState state);
+    void SetRumble(int userIndex, RumbleState rumble);
+}
+
+public interface IVirtualGamepadSink : IDisposable
+{
+    bool IsConnected { get; }
+    string StatusText { get; }
+    event Action<RumbleState>? RumbleReceived;
+    void Submit(GamepadState state);
+}
+
+/// <summary>
+/// P/Invoke wrapper over Windows XInput (xinput1_4.dll with xinput9_1_0.dll fallback).
+/// </summary>
+public sealed class XInputControllerReader : IControllerReader
+{
+    private const int ErrorSuccess = 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct XInputGamepadNative
+    {
+        public ushort wButtons;
+        public byte bLeftTrigger;
+        public byte bRightTrigger;
+        public short sThumbLX;
+        public short sThumbLY;
+        public short sThumbRX;
+        public short sThumbRY;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct XInputStateNative
+    {
+        public uint dwPacketNumber;
+        public XInputGamepadNative Gamepad;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct XInputVibrationNative
+    {
+        public ushort wLeftMotorSpeed;
+        public ushort wRightMotorSpeed;
+    }
+
+    private static class XInput14
+    {
+        [DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")]
+        public static extern int GetState(int dwUserIndex, out XInputStateNative pState);
+
+        [DllImport("xinput1_4.dll", EntryPoint = "XInputSetState")]
+        public static extern int SetState(int dwUserIndex, ref XInputVibrationNative pVibration);
+    }
+
+    private static class XInput910
+    {
+        [DllImport("xinput9_1_0.dll", EntryPoint = "XInputGetState")]
+        public static extern int GetState(int dwUserIndex, out XInputStateNative pState);
+    }
+
+    private bool _useFallback910;
+
+    public bool TryGetState(int userIndex, out GamepadState state)
+    {
+        if (userIndex is < 0 or > 3)
+        {
+            state = GamepadState.Neutral;
+            return false;
+        }
+
+        int result;
+        XInputStateNative native;
+
+        if (!_useFallback910)
+        {
+            try
+            {
+                result = XInput14.GetState(userIndex, out native);
+            }
+            catch (DllNotFoundException)
+            {
+                _useFallback910 = true;
+                result = XInput910.GetState(userIndex, out native);
+            }
+        }
+        else
+        {
+            result = XInput910.GetState(userIndex, out native);
+        }
+
+        if (result != ErrorSuccess)
+        {
+            state = GamepadState.Neutral;
+            return false;
+        }
+
+        state = new GamepadState(
+            Buttons: (GamepadButtons)native.Gamepad.wButtons,
+            LeftTrigger: native.Gamepad.bLeftTrigger,
+            RightTrigger: native.Gamepad.bRightTrigger,
+            LeftThumbX: native.Gamepad.sThumbLX,
+            LeftThumbY: native.Gamepad.sThumbLY,
+            RightThumbX: native.Gamepad.sThumbRX,
+            RightThumbY: native.Gamepad.sThumbRY);
+        return true;
+    }
+
+    public void SetRumble(int userIndex, RumbleState rumble)
+    {
+        if (_useFallback910 || userIndex is < 0 or > 3)
+            return;
+
+        var vib = new XInputVibrationNative
+        {
+            wLeftMotorSpeed = (ushort)(rumble.LargeMotor * 257),
+            wRightMotorSpeed = (ushort)(rumble.SmallMotor * 257)
+        };
+
+        try
+        {
+            XInput14.SetState(userIndex, ref vib);
+        }
+        catch (DllNotFoundException)
+        {
+            _useFallback910 = true;
+        }
+    }
+}
