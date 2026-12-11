@@ -1,0 +1,205 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace TwdHotseat.Core.Native;
+
+public sealed record HidHideDeviceInfo(
+    string FriendlyName,
+    string DeviceInstancePath,
+    string BaseContainerPath,
+    bool IsPresent,
+    bool IsGamingDevice,
+    bool IsViGEmVirtual);
+
+public sealed record HidHideStatus(
+    bool IsAvailable,
+    bool CloakEnabled,
+    bool AppWhitelisted,
+    List<HidHideDeviceInfo> PresentPhysicalDevices,
+    HashSet<string> HiddenInstancePaths)
+{
+    public bool AllPhysicalHidden =>
+        PresentPhysicalDevices.Count > 0 &&
+        PresentPhysicalDevices.All(d => HiddenInstancePaths.Contains(d.DeviceInstancePath));
+
+    public bool IsFullyProtected => IsAvailable && CloakEnabled && AppWhitelisted && AllPhysicalHidden;
+}
+
+/// <summary>
+/// Wraps HidHideCLI.exe to inspect cloaking/whitelist status and perform one-click elevated setup.
+/// </summary>
+public static class HidHideService
+{
+    public static HidHideStatus QueryStatus(string? cliPath, string appExePath)
+    {
+        if (string.IsNullOrEmpty(cliPath) || !File.Exists(cliPath))
+        {
+            return new HidHideStatus(false, false, false, [], new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+
+        string cloakOut = RunCliReadOnly(cliPath, "--cloak-state");
+        bool cloakOn = cloakOut.Contains("--cloak-on", StringComparison.OrdinalIgnoreCase);
+
+        string appOut = RunCliReadOnly(cliPath, "--app-list");
+        bool whitelisted = !string.IsNullOrWhiteSpace(appExePath) &&
+                           appOut.Contains(appExePath, StringComparison.OrdinalIgnoreCase);
+
+        string hiddenOut = RunCliReadOnly(cliPath, "--dev-list");
+        var hiddenSet = ParseDeviceListOutput(hiddenOut);
+
+        string gamingJson = RunCliReadOnly(cliPath, "--dev-gaming");
+        var physicalDevices = ParseGamingDevicesJson(gamingJson)
+            .Where(d => d.IsPresent && d.IsGamingDevice && !d.IsViGEmVirtual)
+            .ToList();
+
+        return new HidHideStatus(true, cloakOn, whitelisted, physicalDevices, hiddenSet);
+    }
+
+    public static bool ApplyOneClickProtection(string cliPath, string appExePath, IReadOnlyList<HidHideDeviceInfo> devicesToHide)
+    {
+        var args = new List<string> { $"--app-reg \"{appExePath}\"" };
+        foreach (var dev in devicesToHide)
+        {
+            if (!string.IsNullOrWhiteSpace(dev.DeviceInstancePath))
+                args.Add($"--dev-hide \"{dev.DeviceInstancePath}\"");
+        }
+        args.Add("--cloak-on");
+
+        return RunCliElevated(cliPath, string.Join(" ", args));
+    }
+
+    public static bool SetCloakEnabled(string cliPath, bool enabled)
+    {
+        return RunCliElevated(cliPath, enabled ? "--cloak-on" : "--cloak-off");
+    }
+
+    public static HashSet<string> ParseDeviceListOutput(string output)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(output)) return set;
+
+        foreach (var rawLine in output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string line = rawLine.Trim();
+            if (!line.StartsWith("--dev-hide", StringComparison.OrdinalIgnoreCase)) continue;
+            int firstQuote = line.IndexOf('"');
+            int lastQuote = line.LastIndexOf('"');
+            if (firstQuote >= 0 && lastQuote > firstQuote)
+            {
+                string path = line[(firstQuote + 1)..lastQuote].Trim();
+                if (!string.IsNullOrEmpty(path)) set.Add(path);
+            }
+        }
+        return set;
+    }
+
+    public static List<HidHideDeviceInfo> ParseGamingDevicesJson(string json)
+    {
+        var list = new List<HidHideDeviceInfo>();
+        if (string.IsNullOrWhiteSpace(json)) return list;
+
+        int arrStart = json.IndexOf('[');
+        if (arrStart < 0) return list;
+        string trimmed = json[arrStart..];
+
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
+
+            foreach (var group in doc.RootElement.EnumerateArray())
+            {
+                string groupName = group.TryGetProperty("friendlyName", out var fn) ? (fn.GetString() ?? "") : "";
+                if (!group.TryGetProperty("devices", out var devs) || devs.ValueKind != JsonValueKind.Array)
+                    continue;
+
+                foreach (var dev in devs.EnumerateArray())
+                {
+                    bool present = dev.TryGetProperty("present", out var pr) && pr.GetBoolean();
+                    bool gaming = dev.TryGetProperty("gamingDevice", out var gd) && gd.GetBoolean();
+                    string instancePath = dev.TryGetProperty("deviceInstancePath", out var ip) ? (ip.GetString() ?? "") : "";
+                    string containerPath = dev.TryGetProperty("baseContainerDeviceInstancePath", out var cp) ? (cp.GetString() ?? "") : "";
+                    string product = dev.TryGetProperty("product", out var pd) ? (pd.GetString() ?? "") : "";
+
+                    string name = !string.IsNullOrWhiteSpace(product) ? product : groupName;
+                    bool isViGEm = IsVirtualViGEmDevice(containerPath, name);
+
+                    list.Add(new HidHideDeviceInfo(name, instancePath, containerPath, present, gaming, isViGEm));
+                }
+            }
+        }
+        catch
+        {
+            // Ignore malformed CLI output
+        }
+
+        return list;
+    }
+
+    public static bool IsVirtualViGEmDevice(string? baseContainerPath, string? productName)
+    {
+        string c = baseContainerPath ?? string.Empty;
+        string p = productName ?? string.Empty;
+
+        if (c.Contains("VIGEM", StringComparison.OrdinalIgnoreCase) ||
+            c.Contains("Nefarius", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith(@"ROOT\", StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith(@"SWD\VIGEM", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (p.Contains("ViGEm", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return false;
+    }
+
+    private static string RunCliReadOnly(string cliPath, string args)
+    {
+        try
+        {
+            using var proc = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = cliPath,
+                    Arguments = args,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardInput = true,
+                    CreateNoWindow = true
+                }
+            };
+            proc.Start();
+            proc.StandardInput.Close();
+            string output = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(2500);
+            return output;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static bool RunCliElevated(string cliPath, string args)
+    {
+        try
+        {
+            using var proc = Process.Start(new ProcessStartInfo
+            {
+                FileName = cliPath,
+                Arguments = args,
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            if (proc is null) return false;
+            proc.WaitForExit(10000);
+            return proc.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}

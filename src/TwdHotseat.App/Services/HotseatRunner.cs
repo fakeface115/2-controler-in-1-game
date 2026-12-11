@@ -17,8 +17,8 @@ public sealed record LiveTelemetry(
     string WebServerText);
 
 /// <summary>
-/// Runs the 125 Hz background loop reading XInput controllers, stepping HotseatEngine,
-/// running optional LAN WebVoteServer, submitting virtual controller reports, and forwarding rumble & focus.
+/// Runs the 125 Hz background loop reading physical XInput slots (never colliding with the virtual ViGEm slot),
+/// stepping HotseatEngine, serving LAN web votes, and deduplicating rumble updates.
 /// </summary>
 public sealed class HotseatRunner : IDisposable
 {
@@ -40,8 +40,10 @@ public sealed class HotseatRunner : IDisposable
     private Task? _loopTask;
 
     private RumbleState _latestGameRumble = RumbleState.Zero;
+    private readonly RumbleState[] _lastSentRumble = new RumbleState[4];
     private string _webServerStatus = "局域网网页投票未开启";
     private bool _prevF6, _prevF7, _prevF8, _prevF9, _prevF10;
+    private long _lastSlotAutoCheckMs;
 
     public event Action<LiveTelemetry>? TelemetryUpdated;
     public event Action<FocusAction>? FocusActionRequested;
@@ -86,6 +88,7 @@ public sealed class HotseatRunner : IDisposable
     public void Start()
     {
         if (IsRunning) return;
+        AutoPickPhysicalSlotsNow();
         SyncWebServerState();
         _cts = new CancellationTokenSource();
         _loopTask = Task.Run(() => RunLoopAsync(_cts.Token));
@@ -102,9 +105,43 @@ public sealed class HotseatRunner : IDisposable
         _cts.Dispose();
         _cts = null;
 
-        _reader.SetRumble(_engine.Config.P1Slot, RumbleState.Zero);
-        _reader.SetRumble(_engine.Config.P2Slot, RumbleState.Zero);
+        StopAllPhysicalRumble();
         _sink.Submit(GamepadState.Neutral);
+    }
+
+    public void ReconnectVirtualController()
+    {
+        StopAllPhysicalRumble();
+        lock (_rumbleLock) { _latestGameRumble = RumbleState.Zero; }
+        _sink.Reconnect();
+        AutoPickPhysicalSlotsNow();
+    }
+
+    public void AutoPickPhysicalSlotsNow()
+    {
+        int? virtualSlot = _sink.VirtualUserIndex;
+        var connected = new List<int>(4);
+        for (int i = 0; i < 4; i++)
+        {
+            if (i != virtualSlot && _reader.TryGetState(i, out _))
+                connected.Add(i);
+        }
+
+        lock (_engineLock)
+        {
+            var (p1, p2) = ControllerDetector.AutoPickPhysicalSlots(
+                connected,
+                virtualSlot,
+                _engine.Config.P1Slot,
+                _engine.Config.P2Slot);
+
+            if (p1 != _engine.Config.P1Slot || p2 != _engine.Config.P2Slot)
+            {
+                _engine.Config.P1Slot = p1;
+                _engine.Config.P2Slot = p2;
+                StopAllPhysicalRumble();
+            }
+        }
     }
 
     public void UpdateConfig(HotseatConfig config)
@@ -267,6 +304,13 @@ public sealed class HotseatRunner : IDisposable
 
             PollGlobalHotkeys();
 
+            if (nowMs - _lastSlotAutoCheckMs >= 1500)
+            {
+                _lastSlotAutoCheckMs = nowMs;
+                AutoPickPhysicalSlotsNow();
+            }
+
+            int? virtualSlot = _sink.VirtualUserIndex;
             int p1Slot, p2Slot;
             List<ExtraControllerConfig> extras;
             lock (_engineLock)
@@ -276,14 +320,18 @@ public sealed class HotseatRunner : IDisposable
                 extras = _engine.Config.ExtraControllers.Where(e => e.Enabled).ToList();
             }
 
-            bool p1Ok = _reader.TryGetState(p1Slot, out var p1State);
-            bool p2Ok = _reader.TryGetState(p2Slot, out var p2State);
+            GamepadState p1State = GamepadState.Neutral;
+            GamepadState p2State = GamepadState.Neutral;
+            bool p1Ok = p1Slot != virtualSlot && _reader.TryGetState(p1Slot, out p1State);
+            bool p2Ok = p2Slot != virtualSlot && _reader.TryGetState(p2Slot, out p2State);
 
             var extraStates = new Dictionary<string, GamepadState>();
             foreach (var extra in extras)
             {
-                _reader.TryGetState(extra.XInputSlot, out var exState);
-                extraStates[extra.Id] = exState;
+                if (extra.XInputSlot != virtualSlot && _reader.TryGetState(extra.XInputSlot, out var exState))
+                    extraStates[extra.Id] = exState;
+                else
+                    extraStates[extra.Id] = GamepadState.Neutral;
             }
 
             EngineStepResult result;
@@ -305,8 +353,8 @@ public sealed class HotseatRunner : IDisposable
             var p1Rumble = result.P1OverrideRumble ?? (result.ForwardGameRumbleToP1 ? gameRumble : RumbleState.Zero);
             var p2Rumble = result.P2OverrideRumble ?? (result.ForwardGameRumbleToP2 ? gameRumble : RumbleState.Zero);
 
-            if (p1Ok) _reader.SetRumble(p1Slot, p1Rumble);
-            if (p2Ok && p2Slot != p1Slot) _reader.SetRumble(p2Slot, p2Rumble);
+            if (p1Ok) ApplyRumbleIfChanged(p1Slot, p1Rumble);
+            if (p2Ok && p2Slot != p1Slot) ApplyRumbleIfChanged(p2Slot, p2Rumble);
 
             if (nowMs - lastUiMs >= 33) // ~30 Hz UI snapshot updates
             {
@@ -323,6 +371,29 @@ public sealed class HotseatRunner : IDisposable
             {
                 break;
             }
+        }
+    }
+
+    private void ApplyRumbleIfChanged(int slot, RumbleState target)
+    {
+        if (slot is < 0 or > 3 || slot == _sink.VirtualUserIndex)
+            return;
+
+        if (_lastSentRumble[slot] == target)
+            return;
+
+        _lastSentRumble[slot] = target;
+        _reader.SetRumble(slot, target);
+    }
+
+    private void StopAllPhysicalRumble()
+    {
+        int? virtualSlot = _sink.VirtualUserIndex;
+        for (int i = 0; i < 4; i++)
+        {
+            if (i == virtualSlot) continue;
+            _lastSentRumble[i] = RumbleState.Zero;
+            _reader.SetRumble(i, RumbleState.Zero);
         }
     }
 

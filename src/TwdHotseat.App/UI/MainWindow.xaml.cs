@@ -35,6 +35,7 @@ public partial class MainWindow : Window
     private readonly HashSet<IntPtr> _ownHandles = [];
     private bool _suppressUiEvents;
     private bool _driversReady;
+    private bool _hidHideProtected;
 
     private CaptureMode _captureMode = CaptureMode.None;
     private GamepadButtons _captureTargetVirtualBtn;
@@ -78,9 +79,10 @@ public partial class MainWindow : Window
             if (_overlay.NativeHandle != IntPtr.Zero)
                 _ownHandles.Add(_overlay.NativeHandle);
 
+            _runner.Start();
+            SyncUiFromConfig();
             RefreshDriverDiagnostics();
             RefreshControllerHardwareDetection(force: true);
-            _runner.Start();
             UpdateQrCodeIfNeeded();
             UpdateHeroControls();
         };
@@ -209,12 +211,13 @@ public partial class MainWindow : Window
     private void SwitchToProfile(HotseatConfig selected)
     {
         _config = ProfileStore.Clone(selected);
+        _runner.UpdateConfig(_config);
+        _runner.AutoPickPhysicalSlotsNow();
         SyncUiFromConfig();
         RebuildGameCards();
         RebuildSplitChips();
         RefreshInteractiveMapperBadges();
         RefreshControllerHardwareDetection(force: true);
-        _runner.UpdateConfig(_config);
         _runner.SetMode(_config.InitialMode);
     }
 
@@ -236,6 +239,8 @@ public partial class MainWindow : Window
 
         ChkWebVoteSwitch.IsChecked = _config.EnableWebVoting;
         ChkFocusFreeze.IsChecked = _config.BorderlessFocusFreeze;
+        ChkHandoffBuzz.IsChecked = _config.EnableHandoffBuzz;
+        ChkForwardRumble.IsChecked = _config.ForwardGameRumble;
         CmbTieBreaker.SelectedIndex = (int)_config.TieBreaker;
 
         CmbAutoRotate.SelectedIndex = _config.AutoRotateEveryNVotes switch
@@ -293,16 +298,24 @@ public partial class MainWindow : Window
 
     private void BtnCycleP1Slot_Click(object sender, RoutedEventArgs e)
     {
-        _config.P1Slot = (_config.P1Slot + 1) % 4;
-        if (_config.P1Slot == _config.P2Slot) _config.P1Slot = (_config.P1Slot + 1) % 4;
+        int? virt = _runner.Sink.VirtualUserIndex;
+        for (int i = 0; i < 4; i++)
+        {
+            _config.P1Slot = (_config.P1Slot + 1) % 4;
+            if (_config.P1Slot != _config.P2Slot && _config.P1Slot != virt) break;
+        }
         _runner.UpdateConfig(_config);
         RefreshControllerHardwareDetection(force: true);
     }
 
     private void BtnCycleP2Slot_Click(object sender, RoutedEventArgs e)
     {
-        _config.P2Slot = (_config.P2Slot + 1) % 4;
-        if (_config.P2Slot == _config.P1Slot) _config.P2Slot = (_config.P2Slot + 1) % 4;
+        int? virt = _runner.Sink.VirtualUserIndex;
+        for (int i = 0; i < 4; i++)
+        {
+            _config.P2Slot = (_config.P2Slot + 1) % 4;
+            if (_config.P2Slot != _config.P1Slot && _config.P2Slot != virt) break;
+        }
         _runner.UpdateConfig(_config);
         RefreshControllerHardwareDetection(force: true);
     }
@@ -378,9 +391,10 @@ public partial class MainWindow : Window
 
         _lastHardwareScanUtc = now;
         _cachedHidDevices = ControllerDetector.DetectPhysicalHidControllers();
+        int? virtSlot = _runner.Sink.VirtualUserIndex;
 
-        var sum1 = ControllerDetector.InspectXInputSlot(_config.P1Slot, _cachedHidDevices);
-        var sum2 = ControllerDetector.InspectXInputSlot(_config.P2Slot, _cachedHidDevices);
+        var sum1 = ControllerDetector.InspectXInputSlot(_config.P1Slot, virtSlot, _cachedHidDevices);
+        var sum2 = ControllerDetector.InspectXInputSlot(_config.P2Slot, virtSlot, _cachedHidDevices);
 
         _p1DetectedBrand = sum1.InferredBrand;
         _p2DetectedBrand = sum2.InferredBrand;
@@ -399,17 +413,17 @@ public partial class MainWindow : Window
             ? Color.FromRgb(0xFB, 0x92, 0x3C)
             : Color.FromRgb(0x94, 0xA3, 0xB8));
 
-        // Warn politely if a PS/Switch HID controller is detected physically without XInput wrapper active
         var nonVirtualHid = _cachedHidDevices.Where(d => !d.IsVirtualViGEm).ToList();
         bool hasPsOrSwitch = nonVirtualHid.Any(d => d.Brand is ControllerBrandKind.PlayStation or ControllerBrandKind.Nintendo);
         if (hasPsOrSwitch && (!sum1.IsXInputConnected || !sum2.IsXInputConnected))
         {
-            TxtHidNotice.Text = "检测到 PS/Switch 手柄，如未响应请开启 Steam 输入或 DS4Windows";
+            TxtHidNotice.Text = "检测到 PS/Switch 手柄，如未亮灯请开启 Steam 输入或 DS4Windows";
         }
         else
         {
+            string virtInfo = virtSlot.HasValue ? $" · 虚拟1P占槽位{virtSlot.Value + 1}" : "";
             TxtHidNotice.Text = nonVirtualHid.Count > 0
-                ? $"已识别 {nonVirtualHid.Count} 个物理控制器"
+                ? $"已识别 {nonVirtualHid.Count} 只实体手柄{virtInfo}"
                 : string.Empty;
         }
 
@@ -675,31 +689,41 @@ public partial class MainWindow : Window
         UpdateQrCodeIfNeeded();
     }
 
-    // ==================== WIZARD, DRIVERS & PROFILES ====================
+    // ==================== WIZARD, DRIVERS & HIDHIDE ====================
+
+    private static string ResolveAppExePath()
+    {
+        string exeCandidate = Path.Combine(AppContext.BaseDirectory, "TwdHotseat.exe");
+        return File.Exists(exeCandidate) ? exeCandidate : (Environment.ProcessPath ?? exeCandidate);
+    }
 
     private void RefreshDriverDiagnostics()
     {
         var report = DriverDetector.Detect();
         _driversReady = report.AllReady;
 
+        string exePath = ResolveAppExePath();
+        var hidStatus = HidHideService.QueryStatus(report.HidHideCliPath, exePath);
+        _hidHideProtected = hidStatus.IsFullyProtected;
+
         TxtWizStep1.Text = report.ViGEmBusInstalled
             ? "1. 虚拟手柄插件 (ViGEmBus)：✅ 已安装"
             : "1. 虚拟手柄插件 (ViGEmBus)：⚠️ 未安装（必须安装才能让游戏认出虚拟手柄）";
-        TxtWizStep2.Text = report.HidHideInstalled
-            ? "2. 防抢手柄插件 (HidHide)：✅ 已安装"
-            : "2. 防抢手柄插件 (HidHide)：⚠️ 未安装（必须安装才能防游戏直接抢走手柄）";
 
-        if (_driversReady)
+        if (!report.HidHideInstalled)
         {
-            BannerCard.Background = new SolidColorBrush(Color.FromRgb(0x13, 0x29, 0x22));
-            BannerCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
-            TxtBannerTitle.Text = "✅ 一切准备就绪，可以直接开玩！";
-            TxtBannerTitle.Foreground = new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC));
-            TxtBannerDesc.Text = "如果进游戏发现还是自己手柄直接控制、盲投拦不住，点右侧按钮把实体手柄勾上即可。";
-            BtnBannerAction.Content = "🛡️ 防抢手柄设置";
-            BtnBannerAction.Background = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A));
+            TxtWizStep2.Text = "2. 防抢手柄插件 (HidHide)：⚠️ 未安装（必须安装才能防游戏直接抢走手柄）";
+        }
+        else if (hidStatus.IsFullyProtected)
+        {
+            TxtWizStep2.Text = $"2. 防抢手柄保护：✅ 已开启（已保护 {hidStatus.PresentPhysicalDevices.Count} 只实体手柄）";
         }
         else
+        {
+            TxtWizStep2.Text = $"2. 防抢手柄保护：⚠️ 未开启（检测到 {hidStatus.PresentPhysicalDevices.Count} 只实体手柄尚未隐藏）";
+        }
+
+        if (!_driversReady)
         {
             BannerCard.Background = new SolidColorBrush(Color.FromRgb(0x33, 0x22, 0x0F));
             BannerCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
@@ -709,15 +733,42 @@ public partial class MainWindow : Window
             BtnBannerAction.Content = "⬇️ 一键安装组件";
             BtnBannerAction.Background = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06));
         }
+        else if (!_hidHideProtected)
+        {
+            BannerCard.Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x24, 0x3D));
+            BannerCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8));
+            TxtBannerTitle.Text = "🛡️ 还差一步：开启【防抢手柄保护】";
+            TxtBannerTitle.Foreground = new SolidColorBrush(Color.FromRgb(0x7C, 0xD4, 0xFF));
+            TxtBannerDesc.Text = "不开启防抢会导致游戏只认1号手柄、或切出时变成键盘提示！点右边按钮并在弹窗点“是”即可一键搞定。";
+            BtnBannerAction.Content = "🛡️ 一键开启防抢 (点一次是)";
+            BtnBannerAction.Background = new SolidColorBrush(Color.FromRgb(0x02, 0x84, 0xC7));
+        }
+        else
+        {
+            BannerCard.Background = new SolidColorBrush(Color.FromRgb(0x13, 0x29, 0x22));
+            BannerCard.BorderBrush = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
+            TxtBannerTitle.Text = "✅ 防抢保护已开启，可以直接进游戏开玩！";
+            TxtBannerTitle.Foreground = new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC));
+            TxtBannerDesc.Text = $"游戏现在只能看到唯一的虚拟手柄（槽位 {(_runner.Sink.VirtualUserIndex ?? 0) + 1}），会原生显示手柄按键提示。平时玩其他双人游戏可点右侧关闭。";
+            BtnBannerAction.Content = "🔓 退出防抢模式";
+            BtnBannerAction.Background = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55));
+        }
+
         UpdateHeroControls();
     }
 
     private void BtnBannerAction_Click(object sender, RoutedEventArgs e)
     {
-        if (_driversReady)
-            RegisterWhitelistAndOpenHidHide();
-        else
+        if (!_driversReady)
+        {
             RunDriverInstallerScript();
+            return;
+        }
+
+        if (_hidHideProtected)
+            DisableHidHideProtection();
+        else
+            EnableOneClickHidHideProtection();
     }
 
     private void BtnRecheckDrivers_Click(object sender, RoutedEventArgs e)
@@ -727,7 +778,8 @@ public partial class MainWindow : Window
     }
 
     private void BtnRunDriverInstaller_Click(object sender, RoutedEventArgs e) => RunDriverInstallerScript();
-    private void BtnOpenHidHideWizard_Click(object sender, RoutedEventArgs e) => RegisterWhitelistAndOpenHidHide();
+    private void BtnOpenHidHideWizard_Click(object sender, RoutedEventArgs e) => EnableOneClickHidHideProtection();
+    private void BtnDisableHidHide_Click(object sender, RoutedEventArgs e) => DisableHidHideProtection();
 
     private void RunDriverInstallerScript()
     {
@@ -756,45 +808,52 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RegisterWhitelistAndOpenHidHide()
+    private void EnableOneClickHidHideProtection()
     {
         var report = DriverDetector.Detect();
-        if (!report.HidHideInstalled)
+        if (!report.HidHideInstalled || string.IsNullOrEmpty(report.HidHideCliPath))
         {
-            MessageBox.Show(this, "尚未检测到 HidHide，请先点击安装驱动组件。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "尚未检测到 HidHide，请先安装 HidHide 驱动组件。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        string exeCandidate = Path.Combine(AppContext.BaseDirectory, "TwdHotseat.exe");
-        string exePath = File.Exists(exeCandidate) ? exeCandidate : (Environment.ProcessPath ?? exeCandidate);
-
-        if (!string.IsNullOrEmpty(report.HidHideCliPath) && File.Exists(exePath))
+        string exePath = ResolveAppExePath();
+        var status = HidHideService.QueryStatus(report.HidHideCliPath, exePath);
+        if (status.PresentPhysicalDevices.Count == 0)
         {
-            try
-            {
-                using var proc = Process.Start(new ProcessStartInfo
-                {
-                    FileName = report.HidHideCliPath,
-                    Arguments = $"--app-reg \"{exePath}\"",
-                    UseShellExecute = true,
-                    CreateNoWindow = true
-                });
-                proc?.WaitForExit(3000);
-            }
-            catch { }
+            MessageBox.Show(this, "未检测到已插入的物理游戏手柄，请先插好两只手柄后再点一次！", "未检测到手柄", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
 
-        if (!string.IsNullOrEmpty(report.HidHideClientPath))
+        bool ok = HidHideService.ApplyOneClickProtection(report.HidHideCliPath, exePath, status.PresentPhysicalDevices);
+        if (ok)
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo { FileName = report.HidHideClientPath, UseShellExecute = true });
-                return;
-            }
-            catch { }
-        }
+            _runner.ReconnectVirtualController();
+            RefreshDriverDiagnostics();
+            RefreshControllerHardwareDetection(force: true);
 
-        MessageBox.Show(this, "未能打开 HidHideClient.exe，请在开始菜单手动搜索 HidHide Configuration Client 打开。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            string names = string.Join("、", status.PresentPhysicalDevices.Select(d => d.FriendlyName));
+            MessageBox.Show(this,
+                $"✅ 已自动加白本软件并隐藏以下物理手柄：\n{names}\n\n现在可以重新打开或切回《行尸走肉：终极版》开玩（如果游戏开着，建议重启一下游戏让它只认虚拟1P手柄）。",
+                "防抢保护开启成功", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else
+        {
+            MessageBox.Show(this, "需要在弹出的管理员权限弹窗中点击【是】才能完成防抢保护配置。", "未授权", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void DisableHidHideProtection()
+    {
+        var report = DriverDetector.Detect();
+        if (!report.HidHideInstalled || string.IsNullOrEmpty(report.HidHideCliPath))
+            return;
+
+        if (HidHideService.SetCloakEnabled(report.HidHideCliPath, false))
+        {
+            RefreshDriverDiagnostics();
+            MessageBox.Show(this, "🔓 已关闭防抢隐藏，所有实体手柄已恢复对系统和其他游戏可见。", "已恢复普通模式", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
     }
 
     private void AdvSetting_Changed(object sender, RoutedEventArgs e)
@@ -802,6 +861,8 @@ public partial class MainWindow : Window
         if (_suppressUiEvents || _runner is null) return;
 
         _config.BorderlessFocusFreeze = ChkFocusFreeze.IsChecked == true;
+        _config.EnableHandoffBuzz = ChkHandoffBuzz.IsChecked == true;
+        _config.ForwardGameRumble = ChkForwardRumble.IsChecked == true;
         _config.TieBreaker = (TieBreakerRule)Math.Clamp(CmbTieBreaker.SelectedIndex, 0, 2);
         _config.AutoRotateEveryNVotes = CmbAutoRotate.SelectedIndex switch
         {

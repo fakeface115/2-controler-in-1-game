@@ -87,6 +87,12 @@ public sealed class HotseatConfig
     public int AutoRotateMinutes { get; set; } = 0;
 
     /// <summary>
+    /// Enables tactile short vibration buzz when switching captain or mode, and game rumble forwarding.
+    /// </summary>
+    public bool EnableHandoffBuzz { get; set; } = true;
+    public bool ForwardGameRumble { get; set; } = true;
+
+    /// <summary>
     /// Stick deadzone threshold (0-32767) used to prevent minor analog drift when combining sticks.
     /// </summary>
     public int StickDeadzone { get; set; } = 4500;

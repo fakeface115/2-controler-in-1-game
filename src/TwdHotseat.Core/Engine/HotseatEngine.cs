@@ -339,12 +339,14 @@ public sealed class HotseatEngine
             GetExtraTracker(id).PrevState = st;
         }
 
-        RumbleState? p1Override = _p1HandoffBuzzMs > 0 ? new RumbleState(145, 95) : null;
-        RumbleState? p2Override = _p2HandoffBuzzMs > 0 ? new RumbleState(145, 95) : null;
+        RumbleState? p1Override = (_config.EnableHandoffBuzz && _p1HandoffBuzzMs > 0) ? new RumbleState(100, 65) : null;
+        RumbleState? p2Override = (_config.EnableHandoffBuzz && _p2HandoffBuzzMs > 0) ? new RumbleState(100, 65) : null;
 
-        bool fwdP1 = _votePhase is VotePhase.Idle or VotePhase.Revealing &&
+        bool fwdP1 = _config.ForwardGameRumble &&
+                     _votePhase is VotePhase.Idle or VotePhase.Revealing &&
                      (_mode != PlayMode.TurnBased || _activeCaptain == PlayerId.P1);
-        bool fwdP2 = _votePhase is VotePhase.Idle or VotePhase.Revealing &&
+        bool fwdP2 = _config.ForwardGameRumble &&
+                     _votePhase is VotePhase.Idle or VotePhase.Revealing &&
                      (_mode != PlayMode.TurnBased || _activeCaptain == PlayerId.P2);
 
         return new EngineStepResult(

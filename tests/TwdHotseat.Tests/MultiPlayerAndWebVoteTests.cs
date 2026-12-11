@@ -189,5 +189,83 @@ public class MultiPlayerAndWebVoteTests
         Assert.Equal(ControllerLabelStyle.PlayStation, ControllerDetector.ResolveLabelStyle(ControllerLabelStyle.Auto, ControllerBrandKind.PlayStation));
         Assert.Equal(ControllerLabelStyle.Nintendo, ControllerDetector.ResolveLabelStyle(ControllerLabelStyle.Auto, ControllerBrandKind.Nintendo));
         Assert.Equal(ControllerLabelStyle.Xbox, ControllerDetector.ResolveLabelStyle(ControllerLabelStyle.Xbox, ControllerBrandKind.PlayStation));
+
+        // Flydigi VADER3 spoofs Xbox 360 VID_045E&PID_028E -> must NOT be treated as Xbox or ViGEm virtual
+        Assert.Equal(ControllerBrandKind.GenericXInput, ControllerDetector.ClassifyController(0x045E, 0x028E, "Controller (Flydigi VADER3)"));
+        Assert.False(HidHideService.IsVirtualViGEmDevice(@"USB\VID_045E&PID_028E\FLYDIGI_VADER3", "Controller (Flydigi VADER3)"));
+        Assert.True(HidHideService.IsVirtualViGEmDevice(@"ROOT\VIGEMBUS\0000", "Controller (Xbox 360 For Windows)"));
+    }
+
+    [Fact]
+    public void AutoPickPhysicalSlots_SkipsVirtualSlotAndPicksNonContiguousSlots0And2()
+    {
+        // Real user scenario: physical controllers on Slot 0 & Slot 2, ViGEm virtual controller took Slot 1!
+        var connected = new[] { 0, 1, 2 };
+        var (p1, p2) = ControllerDetector.AutoPickPhysicalSlots(connected, virtualSlot: 1, currentP1Slot: 0, currentP2Slot: 1);
+
+        Assert.Equal(0, p1);
+        Assert.Equal(2, p2);
+        Assert.NotEqual(1, p1);
+        Assert.NotEqual(1, p2);
+    }
+
+    [Fact]
+    public void HidHideService_ParsesGamingJsonAndFiltersAbsentAndVirtualDevices()
+    {
+        const string sampleJson = """
+        [
+          {
+            "friendlyName": "Controller (Flydigi VADER3)",
+            "devices": [
+              {
+                "present": false,
+                "gamingDevice": false,
+                "product": "",
+                "deviceInstancePath": "HID\\VID_045E&PID_028E&IG_00\\7&3693a0c&0&0000",
+                "baseContainerDeviceInstancePath": "USB\\VID_045E&PID_028E\\FLYDIGI_VADER3"
+              },
+              {
+                "present": true,
+                "gamingDevice": true,
+                "product": "Controller (Flydigi VADER3)",
+                "deviceInstancePath": "HID\\VID_045E&PID_028E&IG_03\\7&308c9a0b&0&0000",
+                "baseContainerDeviceInstancePath": "USB\\VID_045E&PID_028E\\FLYDIGI_VADER3"
+              }
+            ]
+          },
+          {
+            "friendlyName": "Controller (Xbox One For Windows)",
+            "devices": [
+              {
+                "present": true,
+                "gamingDevice": true,
+                "product": "Controller (Xbox One For Windows)",
+                "deviceInstancePath": "HID\\VID_045E&PID_02FF&IG_00\\8&49d9237&0&0000",
+                "baseContainerDeviceInstancePath": "USB\\VID_045E&PID_02FF\\0001"
+              }
+            ]
+          },
+          {
+            "friendlyName": "Virtual Xbox 360",
+            "devices": [
+              {
+                "present": true,
+                "gamingDevice": true,
+                "product": "Controller (Xbox 360 For Windows)",
+                "deviceInstancePath": "HID\\VID_045E&PID_028E&IG_01\\1&234",
+                "baseContainerDeviceInstancePath": "ROOT\\VIGEMBUS\\0000"
+              }
+            ]
+          }
+        ]
+        """;
+
+        var parsed = HidHideService.ParseGamingDevicesJson(sampleJson)
+            .Where(d => d.IsPresent && d.IsGamingDevice && !d.IsViGEmVirtual)
+            .ToList();
+
+        Assert.Equal(2, parsed.Count);
+        Assert.Contains(parsed, d => d.FriendlyName.Contains("Flydigi VADER3"));
+        Assert.Contains(parsed, d => d.FriendlyName.Contains("Xbox One For Windows"));
     }
 }

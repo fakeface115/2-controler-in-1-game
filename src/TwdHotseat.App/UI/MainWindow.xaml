@@ -352,16 +352,23 @@
                             </Grid>
                             <Grid Margin="0,8,0,4">
                                 <TextBlock x:Name="TxtWizStep2" Text="2. 防抢手柄插件 (HidHide)：检测中..." FontSize="13.5" VerticalAlignment="Center" />
-                                <Button HorizontalAlignment="Right" Style="{StaticResource PrimaryPillButton}" Padding="14,7" FontSize="13" Content="🛡️ 加白名单并打开 HidHide" Click="BtnOpenHidHideWizard_Click" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Style="{StaticResource SecondaryPillButton}" Padding="10,7" FontSize="12" Content="🔓 关闭防抢" Margin="0,0,8,0" Click="BtnDisableHidHide_Click" />
+                                    <Button Style="{StaticResource PrimaryPillButton}" Padding="14,7" FontSize="13" Content="🛡️ 一键开启防抢保护" Click="BtnOpenHidHideWizard_Click" />
+                                </StackPanel>
                             </Grid>
-                            <TextBlock Text="第 3 步提醒：打开 HidHide 窗口后，切到 Devices 标签把你们的实体手柄打勾，并勾上最底下的 Enable device hiding，重启本软件即可！" FontSize="12" Foreground="#FCD34D" TextWrapping="Wrap" Margin="0,8,0,0" />
+                            <TextBlock x:Name="TxtWizStep3" Text="说明：点击【一键开启防抢保护】并在系统弹窗点“是”，软件会自动将自己加入白名单并隐藏实体手柄，彻底解决游戏显示键盘图标或抢手柄问题。" FontSize="12" Foreground="#FCD34D" TextWrapping="Wrap" Margin="0,8,0,0" />
                         </StackPanel>
                     </Border>
 
                     <Border Style="{StaticResource CardBorder}" Margin="0,0,0,16">
                         <StackPanel>
-                            <TextBlock Text="⚙️ 盲投定格与公平轮换设置" FontSize="15.5" FontWeight="Bold" Margin="0,0,0,12" />
-                            <CheckBox x:Name="ChkFocusFreeze" Style="{StaticResource ModernSwitch}" Content="无边框定格投票（《行尸走肉》设为无边框窗口后，投票时自动定格画面防倒计时走完）" Margin="0,0,0,12" Checked="AdvSetting_Changed" Unchecked="AdvSetting_Changed" />
+                            <TextBlock Text="⚙️ 盲投定格、震动与公平轮换设置" FontSize="15.5" FontWeight="Bold" Margin="0,0,0,12" />
+                            <CheckBox x:Name="ChkFocusFreeze" Style="{StaticResource ModernSwitch}" Content="无边框定格投票（《行尸走肉》设为无边框窗口后，投票时自动定格画面防倒计时走完）" Margin="0,0,0,10" Checked="AdvSetting_Changed" Unchecked="AdvSetting_Changed" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <CheckBox x:Name="ChkHandoffBuzz" Style="{StaticResource ModernSwitch}" Content="切换模式/换人时轻震提醒" Margin="0,0,22,0" Checked="AdvSetting_Changed" Unchecked="AdvSetting_Changed" />
+                                <CheckBox x:Name="ChkForwardRumble" Style="{StaticResource ModernSwitch}" Content="转发游戏震动到实体手柄" Checked="AdvSetting_Changed" Unchecked="AdvSetting_Changed" />
+                            </StackPanel>
 
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>

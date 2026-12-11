@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
-using Microsoft.Win32;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
 using TwdHotseat.Core.Models;
 
 namespace TwdHotseat.Core.Native;
@@ -15,13 +16,14 @@ public sealed record DetectedPhysicalController(
 public sealed record ControllerSlotSummary(
     int SlotIndex,
     bool IsXInputConnected,
+    bool IsOurVirtualController,
     string SubTypeText,
     ControllerBrandKind InferredBrand,
     string InferredLabel);
 
 /// <summary>
-/// Detects connected physical HID controllers (Vendor/Product ID + friendly name)
-/// and XInput slot capabilities without hardcoding controller brands.
+/// Detects connected physical HID controllers (reading USB product strings via hid.dll)
+/// and XInput slot capabilities, cleanly excluding the virtual ViGEmBus controller.
 /// </summary>
 public static class ControllerDetector
 {
@@ -31,6 +33,10 @@ public static class ControllerDetector
     private const ushort UsagePageGenericDesktop = 0x01;
     private const ushort UsageJoystick = 0x04;
     private const ushort UsageGamepad = 0x05;
+
+    private const uint FileShareRead = 1;
+    private const uint FileShareWrite = 2;
+    private const uint OpenExisting = 3;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RawInputDeviceList
@@ -84,6 +90,28 @@ public static class ControllerDetector
     [DllImport("xinput1_4.dll", EntryPoint = "XInputGetCapabilities")]
     private static extern int XInputGetCapabilities(int dwUserIndex, uint dwFlags, out XInputCapabilities pCapabilities);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("hid.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool HidD_GetProductString(
+        SafeFileHandle hidDeviceObject,
+        byte[] buffer,
+        uint bufferLength);
+
+    [DllImport("hid.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool HidD_GetManufacturerString(
+        SafeFileHandle hidDeviceObject,
+        byte[] buffer,
+        uint bufferLength);
+
     public static List<DetectedPhysicalController> DetectPhysicalHidControllers()
     {
         var results = new List<DetectedPhysicalController>();
@@ -128,12 +156,13 @@ public static class ControllerDetector
 
             ushort vid = (ushort)info.dwVendorId;
             ushort pid = (ushort)info.dwProductId;
-            bool isViGEm = vid == 0x045E && pid == 0x028E &&
-                           devPath.Contains("IG_", StringComparison.OrdinalIgnoreCase);
+            var (product, manufacturer) = ReadHidStrings(devPath);
 
-            string friendly = LookupFriendlyDeviceName(devPath);
-            var brand = ClassifyController(vid, pid, friendly);
-            string display = !string.IsNullOrWhiteSpace(friendly) ? friendly : FormatBrandName(brand);
+            bool isViGEm = manufacturer.Contains("Nefarius", StringComparison.OrdinalIgnoreCase) ||
+                           product.Contains("ViGEm", StringComparison.OrdinalIgnoreCase);
+
+            var brand = ClassifyController(vid, pid, product);
+            string display = !string.IsNullOrWhiteSpace(product) ? product : FormatBrandName(brand);
 
             results.Add(new DetectedPhysicalController(devPath, vid, pid, display, brand, isViGEm));
         }
@@ -141,12 +170,70 @@ public static class ControllerDetector
         return results;
     }
 
-    public static ControllerSlotSummary InspectXInputSlot(int slotIndex, IReadOnlyList<DetectedPhysicalController> hidDevices)
+    /// <summary>
+    /// Automatically chooses physical XInput slots (excluding virtualSlot) when configured slots
+    /// are disconnected or collide with the virtual ViGEm controller.
+    /// </summary>
+    public static (int P1Slot, int P2Slot) AutoPickPhysicalSlots(
+        IReadOnlyList<int> connectedXInputSlots,
+        int? virtualSlot,
+        int currentP1Slot,
+        int currentP2Slot)
+    {
+        var physical = connectedXInputSlots
+            .Where(s => s is >= 0 and <= 3 && s != virtualSlot)
+            .Distinct()
+            .OrderBy(s => s)
+            .ToList();
+
+        if (physical.Count == 0)
+        {
+            // Keep current slots unless one points directly at the virtual slot
+            int fallback1 = currentP1Slot != virtualSlot ? currentP1Slot : 0;
+            int fallback2 = currentP2Slot != virtualSlot && currentP2Slot != fallback1 ? currentP2Slot : (fallback1 == 0 ? 1 : 0);
+            return (fallback1, fallback2);
+        }
+
+        bool p1Valid = physical.Contains(currentP1Slot);
+        int pickedP1 = p1Valid ? currentP1Slot : physical[0];
+
+        bool p2Valid = physical.Contains(currentP2Slot) && currentP2Slot != pickedP1;
+        int pickedP2 = p2Valid
+            ? currentP2Slot
+            : (physical.FirstOrDefault(s => s != pickedP1, -1) is int other && other >= 0
+                ? other
+                : Enumerable.Range(0, 4).First(s => s != pickedP1 && s != virtualSlot));
+
+        return (pickedP1, pickedP2);
+    }
+
+    public static List<int> GetConnectedXInputSlots()
+    {
+        var list = new List<int>();
+        for (int i = 0; i < 4; i++)
+        {
+            try
+            {
+                if (XInputGetCapabilities(i, 0, out _) == 0)
+                    list.Add(i);
+            }
+            catch { }
+        }
+        return list;
+    }
+
+    public static ControllerSlotSummary InspectXInputSlot(
+        int slotIndex,
+        int? virtualUserIndex,
+        IReadOnlyList<DetectedPhysicalController> physicalDevices)
     {
         if (slotIndex is < 0 or > 3)
-            return new ControllerSlotSummary(slotIndex, false, "无效接口", ControllerBrandKind.Unknown, "未连接");
+            return new ControllerSlotSummary(slotIndex, false, false, "无效接口", ControllerBrandKind.Unknown, "未连接");
 
-        bool ok = false;
+        if (virtualUserIndex == slotIndex)
+            return new ControllerSlotSummary(slotIndex, true, true, "虚拟输出", ControllerBrandKind.Xbox, "虚拟 1P 手柄 (系统占用)");
+
+        bool ok;
         XInputCapabilities caps = default;
         try
         {
@@ -158,51 +245,47 @@ public static class ControllerDetector
         }
 
         if (!ok)
-            return new ControllerSlotSummary(slotIndex, false, "未连接", ControllerBrandKind.Unknown, "未插手柄");
+            return new ControllerSlotSummary(slotIndex, false, false, "未连接", ControllerBrandKind.Unknown, "未插手柄");
 
         string subType = caps.SubType switch
         {
-            1 => "标准手柄",
+            1 => "手柄",
             2 => "方向盘",
             3 => "街机摇杆",
             4 => "飞行摇杆",
-            5 => "跳舞毯",
-            6 => "吉他",
-            8 => "鼓",
-            19 => "街机格斗板",
-            _ => "兼容控制器"
+            _ => "控制器"
         };
 
-        var physicalPads = hidDevices.Where(d => !d.IsVirtualViGEm).ToList();
-        if (slotIndex < physicalPads.Count)
+        var nonVirtual = physicalDevices.Where(d => !d.IsVirtualViGEm).ToList();
+        // Match by physical order among active non-virtual slots
+        var activeNonVirtualSlots = GetConnectedXInputSlots().Where(s => s != virtualUserIndex).ToList();
+        int rank = activeNonVirtualSlots.IndexOf(slotIndex);
+
+        if (rank >= 0 && rank < nonVirtual.Count)
         {
-            var matched = physicalPads[slotIndex];
-            return new ControllerSlotSummary(
-                slotIndex,
-                true,
-                subType,
-                matched.Brand,
-                $"{FormatBrandName(matched.Brand)} · {subType}");
+            var matched = nonVirtual[rank];
+            string shortName = SimplifyProductName(matched.DisplayName, matched.Brand);
+            return new ControllerSlotSummary(slotIndex, true, false, subType, matched.Brand, shortName);
         }
 
-        return new ControllerSlotSummary(
-            slotIndex,
-            true,
-            subType,
-            ControllerBrandKind.GenericXInput,
-            $"XInput {subType}");
+        return new ControllerSlotSummary(slotIndex, true, false, subType, ControllerBrandKind.GenericXInput, $"XInput {subType}");
     }
 
     public static ControllerBrandKind ClassifyController(ushort vendorId, ushort productId, string? deviceName)
     {
-        // Prefer hardware Vendor ID first so names like "Xbox Wireless Controller" never misclassify.
+        string name = deviceName ?? string.Empty;
+
+        // Check known third-party names even when they emulate Xbox 360 VID_045E&PID_028E (e.g. Flydigi VADER3)
+        if (name.Contains("Flydigi", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Betop", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("GameSir", StringComparison.OrdinalIgnoreCase))
+            return ControllerBrandKind.GenericXInput;
+
         if (vendorId == 0x054C) return ControllerBrandKind.PlayStation;
         if (vendorId == 0x057E) return ControllerBrandKind.Nintendo;
         if (vendorId == 0x2DC8) return ControllerBrandKind.EightBitDo;
         if (vendorId == 0x046D) return ControllerBrandKind.Logitech;
         if (vendorId is 0x045E or 0x0E6F or 0x20D6 or 0x0F0D or 0x24C6) return ControllerBrandKind.Xbox;
-
-        string name = deviceName ?? string.Empty;
 
         if (name.Contains("Xbox", StringComparison.OrdinalIgnoreCase))
             return ControllerBrandKind.Xbox;
@@ -227,6 +310,15 @@ public static class ControllerDetector
             return ControllerBrandKind.GenericXInput;
 
         return ControllerBrandKind.Unknown;
+    }
+
+    private static string SimplifyProductName(string rawName, ControllerBrandKind brand)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+            return FormatBrandName(brand);
+
+        string cleaned = rawName.Replace("Controller (", "").TrimEnd(')').Trim();
+        return cleaned.Length > 22 ? cleaned[..22] : cleaned;
     }
 
     public static string FormatBrandName(ControllerBrandKind brand) => brand switch
@@ -272,30 +364,28 @@ public static class ControllerDetector
         }
     }
 
-    private static string LookupFriendlyDeviceName(string devicePath)
+    private static (string Product, string Manufacturer) ReadHidStrings(string devicePath)
     {
-        if (string.IsNullOrWhiteSpace(devicePath)) return string.Empty;
+        if (string.IsNullOrWhiteSpace(devicePath)) return (string.Empty, string.Empty);
         try
         {
-            // DevicePath format: \\?\HID#VID_045E&PID_0B12#...#{guid}
-            string cleaned = devicePath.TrimStart('\\', '?').TrimStart('#');
-            int hashIdx = cleaned.LastIndexOf("#{", StringComparison.Ordinal);
-            if (hashIdx > 0) cleaned = cleaned[..hashIdx];
-            string[] parts = cleaned.Split('#', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 3) return string.Empty;
+            using var handle = CreateFileW(devicePath, 0, FileShareRead | FileShareWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+            if (handle.IsInvalid) return (string.Empty, string.Empty);
 
-            string regPath = $@"SYSTEM\CurrentControlSet\Enum\{parts[0]}\{parts[1]}\{parts[2]}";
-            using var key = Registry.LocalMachine.OpenSubKey(regPath);
-            if (key is null) return string.Empty;
+            byte[] prodBuf = new byte[256];
+            byte[] mfgBuf = new byte[256];
+            string prod = HidD_GetProductString(handle, prodBuf, (uint)prodBuf.Length)
+                ? Encoding.Unicode.GetString(prodBuf).TrimEnd('\0').Trim()
+                : string.Empty;
+            string mfg = HidD_GetManufacturerString(handle, mfgBuf, (uint)mfgBuf.Length)
+                ? Encoding.Unicode.GetString(mfgBuf).TrimEnd('\0').Trim()
+                : string.Empty;
 
-            string? raw = key.GetValue("FriendlyName") as string ?? key.GetValue("DeviceDesc") as string;
-            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
-            int semi = raw.LastIndexOf(';');
-            return semi >= 0 ? raw[(semi + 1)..].Trim() : raw.Trim();
+            return (prod, mfg);
         }
         catch
         {
-            return string.Empty;
+            return (string.Empty, string.Empty);
         }
     }
 }

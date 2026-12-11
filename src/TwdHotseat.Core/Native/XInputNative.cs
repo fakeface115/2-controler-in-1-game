@@ -12,9 +12,11 @@ public interface IControllerReader
 public interface IVirtualGamepadSink : IDisposable
 {
     bool IsConnected { get; }
+    int? VirtualUserIndex { get; }
     string StatusText { get; }
     event Action<RumbleState>? RumbleReceived;
     void Submit(GamepadState state);
+    void Reconnect();
 }
 
 /// <summary>
