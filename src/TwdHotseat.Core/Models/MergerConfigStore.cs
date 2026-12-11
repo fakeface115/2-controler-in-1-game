@@ -242,7 +242,9 @@ public sealed class MergerConfigStore
 
     public static void NormalizeConfig(MergerConfig cfg)
     {
-        cfg.HardcoreVoteDurationMs = Math.Clamp(cfg.HardcoreVoteDurationMs, 2000, 5000);
+        cfg.HardcoreVoteDurationMs = cfg.HardcoreVoteDurationMs <= 0
+            ? 0
+            : Math.Clamp(cfg.HardcoreVoteDurationMs, 2000, 5000);
         cfg.VoteStartGraceMs = Math.Clamp(cfg.VoteStartGraceMs, 0, 500);
         cfg.VoteExecutePulseMs = Math.Clamp(cfg.VoteExecutePulseMs, 80, 200);
         cfg.SpectatorVoteCooldownMs = Math.Clamp(cfg.SpectatorVoteCooldownMs, 0, 30000);

@@ -286,13 +286,14 @@ public partial class OverlayWindow : Window
         _hardcoreVoteActive = true;
         RefreshIdlePillVisibility();
 
+        bool isUnlimited = snapshot.TotalMs <= 0;
         double remSec = Math.Max(0, snapshot.RemainingMs) / 1000.0;
-        double ratio = snapshot.TotalMs > 0 ? Math.Clamp((double)snapshot.RemainingMs / snapshot.TotalMs, 0.0, 1.0) : 0.0;
+        double ratio = isUnlimited ? 1.0 : Math.Clamp((double)snapshot.RemainingMs / snapshot.TotalMs, 0.0, 1.0);
 
         TxtHardcoreInitiator.Text = !string.IsNullOrWhiteSpace(snapshot.InitiatorName)
             ? $"{TrimLabel(snapshot.InitiatorName, 8)}发起 · "
             : string.Empty;
-        TxtHardcoreTimer.Text = $"投票中 {remSec:0.0}s";
+        TxtHardcoreTimer.Text = isUnlimited ? "投票中 · 不限时" : $"投票中 {remSec:0.0}s";
         TxtHardcoreLockedCount.Text = $"{snapshot.LockedCount}/{snapshot.ExpectedVotersCount} 已锁";
         HardcoreProgressFill.Width = ProgressBarWidth * ratio;
 

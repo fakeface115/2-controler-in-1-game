@@ -394,4 +394,35 @@ public class HotseatCoordinatorTests
         var r2 = coord.Step(new Dictionary<int, GamepadState> { [2] = passCombo }, 10, connected);
         Assert.Equal(1, r2.ActivePlayerNumber);
     }
+
+    [Fact]
+    public void HardcoreVoting_UnlimitedDuration_DoesNotExpireOverTime_ResolvesWhenAllLockIn()
+    {
+        var cfg = CreateThreePlayerConfig();
+        cfg.VotingMode = VotingMode.HardcoreLockIn;
+        cfg.HardcoreVoteDurationMs = 0; // Unlimited
+        cfg.VoteStartGraceMs = 0;
+        cfg.Players[2].Enabled = false;
+
+        var coord = new HotseatCoordinator(cfg);
+        coord.TriggerHardcoreVoteFromUi();
+        var opened = coord.Step(new Dictionary<int, GamepadState>(), 10);
+        Assert.NotNull(opened.HardcoreVote);
+        Assert.Equal(0, opened.HardcoreVote!.TotalMs);
+
+        // Even after 30 seconds of discussion, voting stays open without timing out
+        var after30s = coord.Step(new Dictionary<int, GamepadState>(), 30000);
+        Assert.NotNull(after30s.HardcoreVote);
+        Assert.True(after30s.HardcoreVote!.IsVoting);
+
+        // Once 1P and 2P lock in, immediately resolves and executes
+        var resolved = coord.Step(new Dictionary<int, GamepadState>
+        {
+            [1] = GamepadState.Neutral.WithButton(GamepadButtons.X, true),
+            [2] = GamepadState.Neutral.WithButton(GamepadButtons.X, true)
+        }, 10);
+        Assert.Null(resolved.HardcoreVote);
+        Assert.NotNull(resolved.HardcoreOutcome);
+        Assert.Equal(GamepadButtons.X, resolved.HardcoreOutcome!.WinningButton);
+    }
 }

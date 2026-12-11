@@ -352,7 +352,7 @@ public sealed class HotseatCoordinator
 
             hardcoreSnap = new HardcoreVoteSnapshot(
                 IsVoting: true,
-                RemainingMs: Math.Max(0, _voteDurationMs - _voteElapsedMs),
+                RemainingMs: _voteDurationMs <= 0 ? 0 : Math.Max(0, _voteDurationMs - _voteElapsedMs),
                 TotalMs: _voteDurationMs,
                 LockedGroups: BuildHardcoreVoteGroups(),
                 LockedCount: _lockedVotes.Count,
@@ -508,9 +508,10 @@ public sealed class HotseatCoordinator
             }
         }
 
-        // Instant Early Resolution when ALL expected players have locked in
+        // Instant Early Resolution when ALL expected players have locked in (or timeout when timed)
         bool allLocked = voters.Count > 0 && voters.All(p => _lockedVotes.ContainsKey(p));
-        if (allLocked || _voteElapsedMs >= _voteDurationMs)
+        bool timedOut = _voteDurationMs > 0 && _voteElapsedMs >= _voteDurationMs;
+        if (allLocked || timedOut)
         {
             return ResolveHardcoreVote(enabled, calibrated);
         }
@@ -569,7 +570,9 @@ public sealed class HotseatCoordinator
         _hardcoreVotingActive = true;
         _voteElapsedMs = 0;
         _voteInitiatorPlayerNumber = triggerPlayer > 0 ? triggerPlayer : null;
-        _voteDurationMs = Math.Clamp(_config.HardcoreVoteDurationMs, 2000, 5000);
+        _voteDurationMs = _config.HardcoreVoteDurationMs <= 0
+            ? 0
+            : Math.Clamp(_config.HardcoreVoteDurationMs, 2000, 5000);
         _lockedVotes.Clear();
         _heldAtVoteStart.Clear();
         _spectatorVotes.Clear();

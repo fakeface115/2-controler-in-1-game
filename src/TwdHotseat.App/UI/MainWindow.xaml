@@ -389,6 +389,7 @@
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <CheckBox x:Name="ChkVoteUnlimited" Style="{StaticResource SwissSwitch}" IsChecked="False" Content="不限时" Margin="0,0,10,0" ToolTip="开启后投票不倒计时，直到所有玩家锁票或手动取消" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
                                             <CheckBox x:Name="ChkAllowDPadVote" Style="{StaticResource SwissSwitch}" IsChecked="False" Content="含方向键" Margin="0,0,10,0" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
                                             <CheckBox x:Name="ChkVoteLockHaptic" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="投票震动" ToolTip="投票开启提醒及锁票确认均触发震动" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
                                         </StackPanel>

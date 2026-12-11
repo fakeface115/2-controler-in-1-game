@@ -214,9 +214,13 @@ public partial class MainWindow : Window
         CmbVotePermission.SelectedIndex = Math.Clamp((int)cfg.VoteTriggerPermission, 0, CmbVotePermission.Items.Count - 1);
         CmbTieBreaker.SelectedIndex = Math.Clamp((int)cfg.TieBreakerRule, 0, CmbTieBreaker.Items.Count - 1);
 
-        double voteSec = Math.Clamp(cfg.HardcoreVoteDurationMs / 1000.0, 2.0, 5.0);
+        bool isUnlimited = cfg.HardcoreVoteDurationMs <= 0;
+        ChkVoteUnlimited.IsChecked = isUnlimited;
+        double voteSec = isUnlimited ? 3.0 : Math.Clamp(cfg.HardcoreVoteDurationMs / 1000.0, 2.0, 5.0);
         SliderVoteDuration.Value = voteSec;
-        TxtVoteDurationSec.Text = $"{voteSec:0.0}s";
+        SliderVoteDuration.IsEnabled = !isUnlimited;
+        SliderVoteDuration.Opacity = isUnlimited ? 0.45 : 1.0;
+        TxtVoteDurationSec.Text = isUnlimited ? "不限时" : $"{voteSec:0.0}s";
         ChkAllowDPadVote.IsChecked = cfg.AllowDPadVote;
         ChkVoteLockHaptic.IsChecked = cfg.VoteLockHaptic || cfg.VoteOpenHaptic;
 
@@ -475,11 +479,13 @@ public partial class MainWindow : Window
 
         if (snap.HardcoreVote is { IsVoting: true } hv)
         {
-            BtnStartHardcoreVote.Content = $"取消投票 ({hv.RemainingMs / 1000.0:0.0}s)";
+            bool isUnlimited = hv.TotalMs <= 0;
+            string timerStr = isUnlimited ? "不限时" : $"{hv.RemainingMs / 1000.0:0.0}s";
+            BtnStartHardcoreVote.Content = $"取消投票 ({timerStr})";
             string groupsTxt = hv.LockedGroups.Count == 0
                 ? "等待按 A/B/X/Y 锁票"
                 : string.Join(" | ", hv.LockedGroups.Select(g => $"[{g.ButtonLabel}] {string.Join(" ", (g.PlayerNames ?? []).Select(n => $"{n}🔒"))}"));
-            TxtSpectatorVotesBar.Text = $"硬核投票 {hv.RemainingMs / 1000.0:0.0}s · {groupsTxt}";
+            TxtSpectatorVotesBar.Text = $"硬核投票 {timerStr} · {groupsTxt}";
         }
         else
         {
@@ -712,8 +718,11 @@ public partial class MainWindow : Window
         if (CmbTieBreaker.SelectedIndex >= 0)
             _config.TieBreakerRule = (VoteTieBreakerRule)CmbTieBreaker.SelectedIndex;
 
-        _config.HardcoreVoteDurationMs = (int)Math.Round(SliderVoteDuration.Value * 1000.0);
-        TxtVoteDurationSec.Text = $"{SliderVoteDuration.Value:0.0}s";
+        bool isUnlimited = ChkVoteUnlimited.IsChecked == true;
+        SliderVoteDuration.IsEnabled = !isUnlimited;
+        SliderVoteDuration.Opacity = isUnlimited ? 0.45 : 1.0;
+        _config.HardcoreVoteDurationMs = isUnlimited ? 0 : (int)Math.Round(SliderVoteDuration.Value * 1000.0);
+        TxtVoteDurationSec.Text = isUnlimited ? "不限时" : $"{SliderVoteDuration.Value:0.0}s";
         _config.AllowDPadVote = ChkAllowDPadVote.IsChecked == true;
         _config.VoteOpenHaptic = ChkVoteLockHaptic.IsChecked == true;
         _config.VoteLockHaptic = ChkVoteLockHaptic.IsChecked == true;
