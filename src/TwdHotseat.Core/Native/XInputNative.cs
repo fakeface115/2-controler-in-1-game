@@ -3,9 +3,24 @@ using TwdHotseat.Core.Models;
 
 namespace TwdHotseat.Core.Native;
 
+public enum ControllerBatteryKind : byte
+{
+    Disconnected = 0x00,
+    Wired = 0x01,
+    Alkaline = 0x02,
+    Nimh = 0x03,
+    Unknown = 0xFF
+}
+
+public readonly record struct ControllerBatteryInfo(
+    ControllerBatteryKind Kind,
+    int? PercentEstimate,
+    string DisplayText);
+
 public interface IControllerReader
 {
     bool TryGetState(int userIndex, out GamepadState state);
+    ControllerBatteryInfo GetBatteryInfo(int userIndex);
     void SetRumble(int userIndex, RumbleState rumble);
 }
 
@@ -20,11 +35,13 @@ public interface IVirtualGamepadSink : IDisposable
 }
 
 /// <summary>
-/// P/Invoke wrapper over Windows XInput (xinput1_4.dll with xinput9_1_0.dll fallback).
+/// P/Invoke wrapper over Windows XInput (xinput1_4.dll with xinput9_1_0.dll fallback)
+/// including gamepad state, rumble output, and battery telemetry.
 /// </summary>
 public sealed class XInputControllerReader : IControllerReader
 {
     private const int ErrorSuccess = 0;
+    private const byte BatteryDevTypeGamepad = 0x00;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct XInputGamepadNative
@@ -52,6 +69,13 @@ public sealed class XInputControllerReader : IControllerReader
         public ushort wRightMotorSpeed;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct XInputBatteryInformationNative
+    {
+        public byte BatteryType;
+        public byte BatteryLevel;
+    }
+
     private static class XInput14
     {
         [DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")]
@@ -59,6 +83,9 @@ public sealed class XInputControllerReader : IControllerReader
 
         [DllImport("xinput1_4.dll", EntryPoint = "XInputSetState")]
         public static extern int SetState(int dwUserIndex, ref XInputVibrationNative pVibration);
+
+        [DllImport("xinput1_4.dll", EntryPoint = "XInputGetBatteryInformation")]
+        public static extern int GetBatteryInformation(int dwUserIndex, byte devType, out XInputBatteryInformationNative pBatteryInformation);
     }
 
     private static class XInput910
@@ -112,6 +139,39 @@ public sealed class XInputControllerReader : IControllerReader
             RightThumbX: native.Gamepad.sThumbRX,
             RightThumbY: native.Gamepad.sThumbRY);
         return true;
+    }
+
+    public ControllerBatteryInfo GetBatteryInfo(int userIndex)
+    {
+        if (_useFallback910 || userIndex is < 0 or > 3)
+            return new ControllerBatteryInfo(ControllerBatteryKind.Unknown, null, "--");
+
+        try
+        {
+            if (XInput14.GetBatteryInformation(userIndex, BatteryDevTypeGamepad, out var info) != ErrorSuccess)
+                return new ControllerBatteryInfo(ControllerBatteryKind.Disconnected, null, "--");
+
+            var kind = (ControllerBatteryKind)info.BatteryType;
+            if (kind == ControllerBatteryKind.Wired)
+                return new ControllerBatteryInfo(kind, 100, "有线");
+            if (kind == ControllerBatteryKind.Disconnected)
+                return new ControllerBatteryInfo(kind, null, "--");
+
+            int pct = info.BatteryLevel switch
+            {
+                0 => 15,  // BATTERY_LEVEL_EMPTY
+                1 => 40,  // BATTERY_LEVEL_LOW
+                2 => 75,  // BATTERY_LEVEL_MEDIUM
+                3 => 100, // BATTERY_LEVEL_FULL
+                _ => 50
+            };
+
+            return new ControllerBatteryInfo(kind, pct, $"{pct}%");
+        }
+        catch
+        {
+            return new ControllerBatteryInfo(ControllerBatteryKind.Unknown, null, "--");
+        }
     }
 
     public void SetRumble(int userIndex, RumbleState rumble)

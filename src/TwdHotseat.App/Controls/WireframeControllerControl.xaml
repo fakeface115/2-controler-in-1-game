@@ -1,0 +1,138 @@
+<UserControl x:Class="TwdHotseat.App.Controls.WireframeControllerControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Viewbox Stretch="Uniform">
+        <Canvas Width="440" Height="260" Background="Transparent">
+            <!-- Triggers (LT / RT) with tabular percentage fill bars -->
+            <Border x:Name="BdLT" Canvas.Left="96" Canvas.Top="6" Width="64" Height="18" CornerRadius="4"
+                    Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1.2" ClipToBounds="True">
+                <Grid>
+                    <Border x:Name="FillLT" HorizontalAlignment="Left" Width="0" Background="#3B82F6" />
+                    <TextBlock x:Name="TxtLT" Text="LT 0%" FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI"
+                               FontSize="9.5" FontWeight="SemiBold" Foreground="#475569"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <Border x:Name="BdRT" Canvas.Left="280" Canvas.Top="6" Width="64" Height="18" CornerRadius="4"
+                    Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1.2" ClipToBounds="True">
+                <Grid>
+                    <Border x:Name="FillRT" HorizontalAlignment="Right" Width="0" Background="#3B82F6" />
+                    <TextBlock x:Name="TxtRT" Text="RT 0%" FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI"
+                               FontSize="9.5" FontWeight="SemiBold" Foreground="#475569"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <!-- Bumpers (LB / RB) -->
+            <Border x:Name="BdLB" Canvas.Left="82" Canvas.Top="28" Width="80" Height="20" CornerRadius="7,7,2,2"
+                    Background="#FFFFFF" BorderBrush="#94A3B8" BorderThickness="1.4">
+                <TextBlock x:Name="TxtLB" Text="LB" FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI"
+                           FontSize="10" FontWeight="Bold" Foreground="#334155" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+
+            <Border x:Name="BdRB" Canvas.Left="278" Canvas.Top="28" Width="80" Height="20" CornerRadius="7,7,2,2"
+                    Background="#FFFFFF" BorderBrush="#94A3B8" BorderThickness="1.4">
+                <TextBlock x:Name="TxtRB" Text="RB" FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI"
+                           FontSize="10" FontWeight="Bold" Foreground="#334155" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+
+            <!-- Crisp Swiss Industrial Wireframe Silhouette -->
+            <Path Stroke="#94A3B8"
+                  StrokeThickness="1.8"
+                  StrokeLineJoin="Round"
+                  Fill="#FFFFFF"
+                  Data="M 220,50 L 164,50 C 128,50 98,53 80,70 C 58,92 45,148 49,196 C 52,226 75,240 96,233 C 117,226 136,188 152,171 C 164,159 188,158 220,158 C 252,158 276,159 288,171 C 304,188 323,226 344,233 C 365,240 388,226 391,196 C 395,148 382,92 360,70 C 342,53 312,50 276,50 Z" />
+
+            <!-- Center Hardware Mark -->
+            <Ellipse Canvas.Left="210" Canvas.Top="68" Width="20" Height="20" Stroke="#CBD5E1" StrokeThickness="1.4" Fill="#FAF9F6" />
+
+            <!-- Left Analog Stick (L3) + Live Crosshair -->
+            <Ellipse x:Name="RingLS" Canvas.Left="100" Canvas.Top="82" Width="50" Height="50"
+                     Stroke="#94A3B8" StrokeThickness="1.4" Fill="#FAF9F6" />
+            <Line X1="125" Y1="86" X2="125" Y2="128" Stroke="#E2E8F0" StrokeThickness="1" />
+            <Line X1="104" Y1="107" X2="146" Y2="107" Stroke="#E2E8F0" StrokeThickness="1" />
+            <Canvas x:Name="CrosshairLS" Canvas.Left="117" Canvas.Top="99" Width="16" Height="16">
+                <Ellipse x:Name="DotLS" Width="16" Height="16" Stroke="#334155" StrokeThickness="1.5" Fill="#FFFFFF" />
+                <Line X1="8" Y1="3" X2="8" Y2="13" Stroke="#334155" StrokeThickness="1.2" />
+                <Line X1="3" Y1="8" X2="13" Y2="8" Stroke="#334155" StrokeThickness="1.2" />
+            </Canvas>
+            <TextBlock x:Name="TxtCoordsLS" Canvas.Left="84" Canvas.Top="135" Width="82" TextAlignment="Center"
+                       Text="(0,0)" FontFamily="Consolas, Cascadia Mono" FontSize="9" Foreground="#64748B" />
+
+            <!-- D-Pad Wireframe Cross -->
+            <Path Canvas.Left="146" Canvas.Top="148" Stroke="#94A3B8" StrokeThickness="1.3" Fill="#FAF9F6"
+                  Data="M 16,0 L 32,0 L 32,16 L 48,16 L 48,32 L 32,32 L 32,48 L 16,48 L 16,32 L 0,32 L 0,16 L 16,16 Z" />
+            <Border x:Name="BdDPadUp" Canvas.Left="162" Canvas.Top="148" Width="16" Height="16" CornerRadius="2,2,0,0">
+                <TextBlock x:Name="TxtDPadUp" Text="▲" FontSize="7.5" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Border x:Name="BdDPadDown" Canvas.Left="162" Canvas.Top="180" Width="16" Height="16" CornerRadius="0,0,2,2">
+                <TextBlock x:Name="TxtDPadDown" Text="▼" FontSize="7.5" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Border x:Name="BdDPadLeft" Canvas.Left="146" Canvas.Top="164" Width="16" Height="16" CornerRadius="2,0,0,2">
+                <TextBlock x:Name="TxtDPadLeft" Text="◀" FontSize="7.5" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Border x:Name="BdDPadRight" Canvas.Left="178" Canvas.Top="164" Width="16" Height="16" CornerRadius="0,2,2,0">
+                <TextBlock x:Name="TxtDPadRight" Text="▶" FontSize="7.5" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+
+            <!-- Back & Start -->
+            <Border x:Name="BdBack" Canvas.Left="176" Canvas.Top="102" Width="26" Height="14" CornerRadius="7"
+                    Background="#FAF9F6" BorderBrush="#94A3B8" BorderThickness="1.3">
+                <TextBlock x:Name="TxtBack" Text="⧉" FontSize="8.5" Foreground="#475569" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Border x:Name="BdStart" Canvas.Left="238" Canvas.Top="102" Width="26" Height="14" CornerRadius="7"
+                    Background="#FAF9F6" BorderBrush="#94A3B8" BorderThickness="1.3">
+                <TextBlock x:Name="TxtStart" Text="≡" FontSize="9.5" Foreground="#475569" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+
+            <!-- Right Analog Stick (R3) + Live Crosshair -->
+            <Ellipse x:Name="RingRS" Canvas.Left="246" Canvas.Top="142" Width="50" Height="50"
+                     Stroke="#94A3B8" StrokeThickness="1.4" Fill="#FAF9F6" />
+            <Line X1="271" Y1="146" X2="271" Y2="188" Stroke="#E2E8F0" StrokeThickness="1" />
+            <Line X1="250" Y1="167" X2="292" Y2="167" Stroke="#E2E8F0" StrokeThickness="1" />
+            <Canvas x:Name="CrosshairRS" Canvas.Left="263" Canvas.Top="159" Width="16" Height="16">
+                <Ellipse x:Name="DotRS" Width="16" Height="16" Stroke="#334155" StrokeThickness="1.5" Fill="#FFFFFF" />
+                <Line X1="8" Y1="3" X2="8" Y2="13" Stroke="#334155" StrokeThickness="1.2" />
+                <Line X1="3" Y1="8" X2="13" Y2="8" Stroke="#334155" StrokeThickness="1.2" />
+            </Canvas>
+            <TextBlock x:Name="TxtCoordsRS" Canvas.Left="230" Canvas.Top="195" Width="82" TextAlignment="Center"
+                       Text="(0,0)" FontFamily="Consolas, Cascadia Mono" FontSize="9" Foreground="#64748B" />
+
+            <!-- Face Buttons (Y / X / A / B) -->
+            <Border x:Name="BdY" Canvas.Left="303" Canvas.Top="70" Width="26" Height="26" CornerRadius="13"
+                    Background="#FAF9F6" BorderBrush="#94A3B8" BorderThickness="1.5">
+                <TextBlock x:Name="TxtY" Text="Y" FontFamily="Consolas, Cascadia Mono" FontSize="11" FontWeight="Bold" Foreground="#18181B" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Border x:Name="BdX" Canvas.Left="279" Canvas.Top="94" Width="26" Height="26" CornerRadius="13"
+                    Background="#FAF9F6" BorderBrush="#94A3B8" BorderThickness="1.5">
+                <TextBlock x:Name="TxtX" Text="X" FontFamily="Consolas, Cascadia Mono" FontSize="11" FontWeight="Bold" Foreground="#18181B" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Border x:Name="BdA" Canvas.Left="303" Canvas.Top="118" Width="26" Height="26" CornerRadius="13"
+                    Background="#FAF9F6" BorderBrush="#94A3B8" BorderThickness="1.5">
+                <TextBlock x:Name="TxtA" Text="A" FontFamily="Consolas, Cascadia Mono" FontSize="11" FontWeight="Bold" Foreground="#18181B" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Border x:Name="BdB" Canvas.Left="327" Canvas.Top="94" Width="26" Height="26" CornerRadius="13"
+                    Background="#FAF9F6" BorderBrush="#94A3B8" BorderThickness="1.5">
+                <TextBlock x:Name="TxtB" Text="B" FontFamily="Consolas, Cascadia Mono" FontSize="11" FontWeight="Bold" Foreground="#18181B" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+
+            <!-- Source Provenance Tags (Visible ONLY on Virtual Output Monitor when active!) -->
+            <Border x:Name="ProvLS" Visibility="Collapsed" Canvas.Left="10" Canvas.Top="96" CornerRadius="4" Padding="5,2" Background="#3B82F6">
+                <TextBlock x:Name="TxtProvLS" Text="LS [1P]" FontFamily="Consolas, Cascadia Mono" FontSize="9.5" FontWeight="Bold" Foreground="White" />
+            </Border>
+            <Border x:Name="ProvRS" Visibility="Collapsed" Canvas.Left="298" Canvas.Top="178" CornerRadius="4" Padding="5,2" Background="#E05A47">
+                <TextBlock x:Name="TxtProvRS" Text="RS [2P]" FontFamily="Consolas, Cascadia Mono" FontSize="9.5" FontWeight="Bold" Foreground="White" />
+            </Border>
+            <Border x:Name="ProvLT" Visibility="Collapsed" Canvas.Left="34" Canvas.Top="6" CornerRadius="4" Padding="5,2" Background="#3B82F6">
+                <TextBlock x:Name="TxtProvLT" Text="LT [1P]" FontFamily="Consolas, Cascadia Mono" FontSize="9.5" FontWeight="Bold" Foreground="White" />
+            </Border>
+            <Border x:Name="ProvRT" Visibility="Collapsed" Canvas.Left="350" Canvas.Top="6" CornerRadius="4" Padding="5,2" Background="#E05A47">
+                <TextBlock x:Name="TxtProvRT" Text="RT [2P]" FontFamily="Consolas, Cascadia Mono" FontSize="9.5" FontWeight="Bold" Foreground="White" />
+            </Border>
+            <Border x:Name="ProvFace" Visibility="Collapsed" Canvas.Left="360" Canvas.Top="96" CornerRadius="4" Padding="5,2" Background="#3B82F6">
+                <TextBlock x:Name="TxtProvFace" Text="A [1P]" FontFamily="Consolas, Cascadia Mono" FontSize="9.5" FontWeight="Bold" Foreground="White" />
+            </Border>
+        </Canvas>
+    </Viewbox>
+</UserControl>

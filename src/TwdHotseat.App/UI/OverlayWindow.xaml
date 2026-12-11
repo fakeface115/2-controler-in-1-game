@@ -1,9 +1,9 @@
 <Window x:Class="TwdHotseat.App.UI.OverlayWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Transient Keystroke Overlay"
-        Width="310"
-        Height="340"
+        Title="In-Game Overlay"
+        Width="330"
+        Height="360"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -12,63 +12,46 @@
         ShowActivated="False"
         Focusable="False"
         ResizeMode="NoResize">
-    <Grid x:Name="RootGrid">
-        <!-- Subtle dashed unlock bounding box (visible ONLY in Position Unlock Mode via Ctrl+Shift+L) -->
+    <Grid>
+        <!-- Subtle dashed unlock bounding box (Ctrl+Shift+L) -->
         <Border x:Name="UnlockOutline"
                 Visibility="Collapsed"
                 Background="#2218181B"
-                CornerRadius="12"
+                CornerRadius="10"
                 Cursor="SizeAll"
                 MouseLeftButtonDown="UnlockOutline_MouseLeftButtonDown">
             <Grid>
-                <Rectangle Stroke="#88FFFFFF"
-                           StrokeThickness="1.5"
-                           StrokeDashArray="4 3"
-                           RadiusX="12"
-                           RadiusY="12" />
-                <TextBlock Text="拖动框体调整位置 · 再按 Ctrl+Shift+L 锁定"
-                           Foreground="#E4E4E7"
+                <Rectangle Stroke="#88FFFFFF" StrokeThickness="1.2" StrokeDashArray="4 3" RadiusX="10" RadiusY="10" />
+                <TextBlock Text="拖动调整悬浮窗位置 · 再按 Ctrl+Shift+L 锁定"
+                           Foreground="#F4F4F5"
                            FontFamily="Microsoft YaHei UI, Segoe UI"
-                           FontSize="11.5"
+                           FontSize="11"
                            FontWeight="SemiBold"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center" />
             </Grid>
         </Border>
 
-        <!-- Feed Container (Anchored dynamically to corner; newest item at bottom) -->
         <StackPanel x:Name="AnchorContainer"
                     VerticalAlignment="Bottom"
                     HorizontalAlignment="Right"
                     Margin="8"
                     IsHitTestVisible="False">
-            <!-- Transient Blind Vote Pill (ONLY visible while Voting / Revealing) -->
-            <Border x:Name="VoteStatusPill"
+
+            <!-- Event Type 3: Spectator Voting Bubbles ([A] 2P 4P | [B] 3P) -->
+            <Border x:Name="VoteBubblesPill"
                     Visibility="Collapsed"
                     Background="#C718181B"
                     BorderBrush="#24FFFFFF"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Padding="10,7"
+                    Padding="10,6"
                     Margin="0,0,0,6"
                     HorizontalAlignment="Right">
-                <StackPanel>
-                    <TextBlock x:Name="TxtVoteHeadline"
-                               Text="盲投进行中"
-                               Foreground="#F4F4F5"
-                               FontFamily="Microsoft YaHei UI, Segoe UI"
-                               FontSize="12"
-                               FontWeight="SemiBold" />
-                    <TextBlock x:Name="TxtVoteSub"
-                               Text=""
-                               Foreground="#A1A1AA"
-                               FontFamily="Microsoft YaHei UI, Segoe UI"
-                               FontSize="11"
-                               Margin="0,2,0,0" />
-                </StackPanel>
+                <WrapPanel x:Name="VoteGroupsWrap" Orientation="Horizontal" />
             </Border>
 
-            <!-- Transient System Toast Pill (Ctrl+Shift+H / Ctrl+Shift+M) -->
+            <!-- Event Type 2: Baton Handoff Toast & System Toast -->
             <Border x:Name="ToastPill"
                     Visibility="Collapsed"
                     Background="#C718181B"
@@ -78,18 +61,19 @@
                     Padding="11,6"
                     Margin="0,0,0,6"
                     HorizontalAlignment="Right">
-                <TextBlock x:Name="TxtToast"
-                           Text=""
-                           Foreground="#F4F4F5"
-                           FontFamily="Microsoft YaHei UI, Segoe UI"
-                           FontSize="12"
-                           FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse x:Name="ToastDot" Width="7" Height="7" Fill="#10B981" VerticalAlignment="Center" Margin="0,0,7,0" Visibility="Collapsed" />
+                    <TextBlock x:Name="TxtToast"
+                               Text=""
+                               Foreground="#F4F4F5"
+                               FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI"
+                               FontSize="12.5"
+                               FontWeight="SemiBold" />
+                </StackPanel>
             </Border>
 
-            <!-- Transient Keystroke Badges (Bottom-to-top, Max 5, 1.5s auto-fade) -->
-            <StackPanel x:Name="FeedStack"
-                        Orientation="Vertical"
-                        HorizontalAlignment="Right" />
+            <!-- Event Type 1: Transient Keystroke Feed (Bottom-to-top, Max 5, 1.5s fade) -->
+            <StackPanel x:Name="FeedStack" Orientation="Vertical" HorizontalAlignment="Right" />
         </StackPanel>
     </Grid>
 </Window>

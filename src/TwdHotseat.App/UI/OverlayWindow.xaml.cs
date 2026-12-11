@@ -46,12 +46,13 @@ public partial class OverlayWindow : Window
     private bool _isUnlocked;
     private long _toastExpiresAtMs;
     private bool _toastActive;
+    private long _voteExpiresAtMs;
+    private bool _votesActive;
     private OverlayAnchor _anchor = OverlayAnchor.BottomRight;
 
     public event Action<double, double>? CustomPositionCommitted;
 
     public IntPtr NativeHandle => _hwnd;
-    public bool IsPositionUnlocked => _isUnlocked;
 
     public OverlayWindow()
     {
@@ -81,54 +82,39 @@ public partial class OverlayWindow : Window
             case OverlayAnchor.TopLeft:
                 Left = area.Left + EdgeMargin;
                 Top = area.Top + EdgeMargin;
-                AnchorContainer.VerticalAlignment = VerticalAlignment.Top;
-                AnchorContainer.HorizontalAlignment = HorizontalAlignment.Left;
-                FeedStack.HorizontalAlignment = HorizontalAlignment.Left;
-                ToastPill.HorizontalAlignment = HorizontalAlignment.Left;
-                VoteStatusPill.HorizontalAlignment = HorizontalAlignment.Left;
+                SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Left);
                 break;
-
             case OverlayAnchor.TopRight:
                 Left = area.Right - Width - EdgeMargin;
                 Top = area.Top + EdgeMargin;
-                AnchorContainer.VerticalAlignment = VerticalAlignment.Top;
-                AnchorContainer.HorizontalAlignment = HorizontalAlignment.Right;
-                FeedStack.HorizontalAlignment = HorizontalAlignment.Right;
-                ToastPill.HorizontalAlignment = HorizontalAlignment.Right;
-                VoteStatusPill.HorizontalAlignment = HorizontalAlignment.Right;
+                SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Right);
                 break;
-
             case OverlayAnchor.BottomLeft:
                 Left = area.Left + EdgeMargin;
                 Top = area.Bottom - Height - EdgeMargin;
-                AnchorContainer.VerticalAlignment = VerticalAlignment.Bottom;
-                AnchorContainer.HorizontalAlignment = HorizontalAlignment.Left;
-                FeedStack.HorizontalAlignment = HorizontalAlignment.Left;
-                ToastPill.HorizontalAlignment = HorizontalAlignment.Left;
-                VoteStatusPill.HorizontalAlignment = HorizontalAlignment.Left;
+                SetStackAlignment(VerticalAlignment.Bottom, HorizontalAlignment.Left);
                 break;
-
             case OverlayAnchor.Custom when customLeft >= 0 && customTop >= 0:
                 Left = Math.Clamp(customLeft, area.Left, area.Right - Width);
                 Top = Math.Clamp(customTop, area.Top, area.Bottom - Height);
-                AnchorContainer.VerticalAlignment = VerticalAlignment.Bottom;
-                AnchorContainer.HorizontalAlignment = HorizontalAlignment.Right;
-                FeedStack.HorizontalAlignment = HorizontalAlignment.Right;
-                ToastPill.HorizontalAlignment = HorizontalAlignment.Right;
-                VoteStatusPill.HorizontalAlignment = HorizontalAlignment.Right;
+                SetStackAlignment(VerticalAlignment.Bottom, HorizontalAlignment.Right);
                 break;
-
             case OverlayAnchor.BottomRight:
             default:
                 Left = area.Right - Width - EdgeMargin;
                 Top = area.Bottom - Height - EdgeMargin;
-                AnchorContainer.VerticalAlignment = VerticalAlignment.Bottom;
-                AnchorContainer.HorizontalAlignment = HorizontalAlignment.Right;
-                FeedStack.HorizontalAlignment = HorizontalAlignment.Right;
-                ToastPill.HorizontalAlignment = HorizontalAlignment.Right;
-                VoteStatusPill.HorizontalAlignment = HorizontalAlignment.Right;
+                SetStackAlignment(VerticalAlignment.Bottom, HorizontalAlignment.Right);
                 break;
         }
+    }
+
+    private void SetStackAlignment(VerticalAlignment v, HorizontalAlignment h)
+    {
+        AnchorContainer.VerticalAlignment = v;
+        AnchorContainer.HorizontalAlignment = h;
+        FeedStack.HorizontalAlignment = h;
+        ToastPill.HorizontalAlignment = h;
+        VoteBubblesPill.HorizontalAlignment = h;
     }
 
     public void TogglePositionUnlockMode()
@@ -139,34 +125,30 @@ public partial class OverlayWindow : Window
 
         if (_isUnlocked)
         {
-            ShowToast(new OverlayToastEvent("位置已解锁 · 拖动虚线框调整位置", OverlayToastTone.Info, 1800));
+            ShowToast(new OverlayToastEvent("位置已解锁 · 拖动调整", OverlayToastTone.Info, 1500));
         }
         else
         {
             CustomPositionCommitted?.Invoke(Left, Top);
-            ShowToast(new OverlayToastEvent("位置已锁定", OverlayToastTone.Success, 1200));
+            ShowToast(new OverlayToastEvent("位置已锁定", OverlayToastTone.Success, 1000));
         }
     }
 
+    // Event Type 1: Transient Keystroke Feed
     public void PushKeystroke(OverlayKeystrokeEvent ev)
     {
-        // Re-stamp with local monotonic clock so timer & dedupe share the exact same timebase
         long nowMs = _clock.ElapsedMilliseconds;
         var stamped = ev with { TimestampMs = nowMs };
         var res = _buffer.Push(stamped);
 
         foreach (long evictId in res.EvictedIds)
-        {
             FadeAndRemoveVisual(evictId, fast: true);
-        }
 
         if (res.IsUpdate && _visualMap.TryGetValue(res.Item.Id, out var existing))
         {
             existing.KeycapText.Text = res.Item.KeycapText;
             existing.CounterText.Text = $"×{res.Item.RepeatCount}";
             existing.CounterText.Visibility = res.Item.RepeatCount > 1 ? Visibility.Visible : Visibility.Collapsed;
-
-            // Subtle crisp pulse on repeat counter without glow
             existing.Root.BeginAnimation(OpacityProperty, null);
             existing.Root.Opacity = 1.0;
         }
@@ -181,65 +163,122 @@ public partial class OverlayWindow : Window
         EnsurePruneTimerRunning();
     }
 
+    // Event Type 2: Baton Handoff Toast ("控制权 → 2P" in 2P's Morandi color for 1.5s)
+    public void ShowBatonHandoffToast(int newActivePlayerNumber)
+    {
+        var color = GetMorandiPlayerColor(newActivePlayerNumber);
+        ToastDot.Fill = new SolidColorBrush(color);
+        ToastDot.Visibility = Visibility.Visible;
+        TxtToast.Text = $"控制权 → {newActivePlayerNumber}P";
+        TxtToast.Foreground = new SolidColorBrush(color);
+
+        ToastPill.Background = new SolidColorBrush(Color.FromArgb(0xC7, 0x18, 0x18, 0x1B));
+        ToastPill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, color.R, color.G, color.B));
+
+        ShowToastVisualFor(1500);
+    }
+
     public void ShowToast(OverlayToastEvent toast)
     {
+        ToastDot.Visibility = Visibility.Collapsed;
         TxtToast.Text = toast.Message;
-        ToastPill.Background = toast.Tone switch
+        TxtToast.Foreground = toast.Tone switch
         {
-            OverlayToastTone.Success => new SolidColorBrush(Color.FromArgb(0xC7, 0x10, 0x35, 0x28)),
-            OverlayToastTone.Info => new SolidColorBrush(Color.FromArgb(0xC7, 0x18, 0x24, 0x38)),
-            OverlayToastTone.Warning => new SolidColorBrush(Color.FromArgb(0xC7, 0x38, 0x24, 0x10)),
-            _ => new SolidColorBrush(Color.FromArgb(0xC7, 0x18, 0x18, 0x1B))
-        };
-        ToastPill.BorderBrush = toast.Tone switch
-        {
-            OverlayToastTone.Success => new SolidColorBrush(Color.FromArgb(0x45, 0x10, 0xB9, 0x81)),
-            OverlayToastTone.Info => new SolidColorBrush(Color.FromArgb(0x45, 0x3B, 0x82, 0xF6)),
-            _ => new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF))
+            OverlayToastTone.Success => new SolidColorBrush(Color.FromRgb(0x6E, 0xE7, 0xB7)),
+            OverlayToastTone.Warning => new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+            _ => new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF5))
         };
 
+        ToastPill.Background = new SolidColorBrush(Color.FromArgb(0xC7, 0x18, 0x18, 0x1B));
+        ToastPill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+
+        ShowToastVisualFor(toast.DurationMs);
+    }
+
+    private void ShowToastVisualFor(int durationMs)
+    {
         ToastPill.BeginAnimation(OpacityProperty, null);
         ToastPill.Opacity = 0;
         ToastPill.Visibility = Visibility.Visible;
         ToastPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)));
 
         _toastActive = true;
-        _toastExpiresAtMs = _clock.ElapsedMilliseconds + toast.DurationMs;
+        _toastExpiresAtMs = _clock.ElapsedMilliseconds + durationMs;
         EnsurePruneTimerRunning();
     }
 
-    public void UpdateVoteStatus(HotseatSnapshot snap)
+    // Event Type 3: Spectator Voting Bubbles ([A] 2P 4P | [B] 3P)
+    public void UpdateSpectatorVotes(IReadOnlyList<SpectatorVoteGroup> groups)
     {
-        if (snap.VotePhase == VotePhase.Idle)
+        VoteGroupsWrap.Children.Clear();
+        if (groups.Count == 0)
         {
-            VoteStatusPill.Visibility = Visibility.Collapsed;
+            _votesActive = false;
+            VoteBubblesPill.Visibility = Visibility.Collapsed;
             return;
         }
 
-        VoteStatusPill.Visibility = Visibility.Visible;
-        TxtVoteHeadline.Text = snap.StatusMessage;
+        for (int i = 0; i < groups.Count; i++)
+        {
+            var g = groups[i];
+            if (i > 0)
+            {
+                VoteGroupsWrap.Children.Add(new TextBlock
+                {
+                    Text = " | ",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x71, 0x71, 0x7A)),
+                    FontFamily = new FontFamily("Consolas, Cascadia Mono"),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
 
-        if (snap.VotePhase == VotePhase.Voting)
-        {
-            var parts = snap.Voters.Select(v => $"{v.VoterId}:{(v.HasVoted ? "✓" : "…")}");
-            TxtVoteSub.Text = string.Join("  ·  ", parts) + $"  |  平票听:{snap.NextTieBreakerName}";
+            var keycap = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 1, 6, 1),
+                Margin = new Thickness(0, 0, 5, 0),
+                Child = new TextBlock
+                {
+                    Text = g.ButtonLabel,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF5)),
+                    FontFamily = new FontFamily("Consolas, Cascadia Mono, Microsoft YaHei UI"),
+                    FontSize = 12,
+                    FontWeight = FontWeights.Bold
+                }
+            };
+            VoteGroupsWrap.Children.Add(keycap);
+
+            foreach (int p in g.PlayerNumbers)
+            {
+                VoteGroupsWrap.Children.Add(new TextBlock
+                {
+                    Text = $"{p}P",
+                    Foreground = new SolidColorBrush(GetMorandiPlayerColor(p)),
+                    FontFamily = new FontFamily("Consolas, Cascadia Mono"),
+                    FontSize = 12,
+                    FontWeight = FontWeights.Bold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 4, 0)
+                });
+            }
         }
-        else
-        {
-            var parts = snap.Voters.Select(v => $"{v.VoterId}:{(v.Choice?.ToString() ?? "-")}");
-            TxtVoteSub.Text = string.Join("  ·  ", parts);
-        }
+
+        VoteBubblesPill.BeginAnimation(OpacityProperty, null);
+        VoteBubblesPill.Opacity = 1.0;
+        VoteBubblesPill.Visibility = Visibility.Visible;
+        _votesActive = true;
+        _voteExpiresAtMs = _clock.ElapsedMilliseconds + 5000;
+        EnsurePruneTimerRunning();
     }
 
     private void OnPruneTick(object? sender, EventArgs e)
     {
         long nowMs = _clock.ElapsedMilliseconds;
 
-        var expired = _buffer.PruneExpired(nowMs);
-        foreach (long id in expired)
-        {
+        foreach (long id in _buffer.PruneExpired(nowMs))
             FadeAndRemoveVisual(id, fast: false);
-        }
 
         if (_toastActive && nowMs >= _toastExpiresAtMs)
         {
@@ -252,10 +291,19 @@ public partial class OverlayWindow : Window
             ToastPill.BeginAnimation(OpacityProperty, fade);
         }
 
-        if (_visualMap.Count == 0 && !_toastActive)
+        if (_votesActive && nowMs >= _voteExpiresAtMs)
         {
-            _pruneTimer.Stop();
+            _votesActive = false;
+            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(200));
+            fade.Completed += (_, _) =>
+            {
+                if (!_votesActive) VoteBubblesPill.Visibility = Visibility.Collapsed;
+            };
+            VoteBubblesPill.BeginAnimation(OpacityProperty, fade);
         }
+
+        if (_visualMap.Count == 0 && !_toastActive && !_votesActive)
+            _pruneTimer.Stop();
     }
 
     private BadgeVisualEntry CreateBadgeVisual(TransientBadgeItem item)
@@ -320,11 +368,7 @@ public partial class OverlayWindow : Window
             Margin = new Thickness(6, 0, 0, 0)
         };
 
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center
-        };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(dot);
         row.Children.Add(playerTxt);
         row.Children.Add(sepTxt);
@@ -411,9 +455,9 @@ public partial class OverlayWindow : Window
 
     private static Color GetMorandiPlayerColor(int playerNumber) => playerNumber switch
     {
-        1 => Color.FromRgb(0x3B, 0x82, 0xF6), // Steel Blue
-        2 => Color.FromRgb(0xE0, 0x5A, 0x47), // Coral Red
-        3 => Color.FromRgb(0x10, 0xB9, 0x81), // Sage Green
-        _ => Color.FromRgb(0xD9, 0x77, 0x06)  // Warm Amber
+        1 => Color.FromRgb(0x3B, 0x82, 0xF6),
+        2 => Color.FromRgb(0xE0, 0x5A, 0x47),
+        3 => Color.FromRgb(0x10, 0xB9, 0x81),
+        _ => Color.FromRgb(0xD9, 0x77, 0x06)
     };
 }

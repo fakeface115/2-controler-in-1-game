@@ -1,71 +1,53 @@
-# 双人手柄热座助手 · 2-Controller-in-1 (TwdHotseat)
+# 多手柄虚拟合并辅助工具 | Gamepad Merger Utility
 
 [![Build and Test](https://github.com/fakeface115/2-controler-in-1-game/actions/workflows/ci.yml/badge.svg)](https://github.com/fakeface115/2-controler-in-1-game/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **中文简介** | [English Guide](#english-guide)
-
-专为喜欢**一起坐沙发玩单机剧情/QTE游戏**（如《行尸走肉：终极版》《底特律：变人》《黑相集》等）的玩家打造——界面零技术门槛，**不用懂电脑知识，选好游戏就能直接玩**。
+基于 **瑞士工业极简风（Analogue OS / Dieter Rams 启发）** 打造的桌面工具，将 2–4 把实体手柄合并为 **1 个虚拟 Xbox 360 控制器**，实现零延迟轮流控场、QTE 救场、键位拆分与观众投票体验。
 
 ---
 
-## 核心亮点
+## 核心特性
 
-1. **新手友好的现代游戏主机风界面（WPF）**：
-   - 首页只需 3 步：**选游戏 → 晃手柄看实时线条图亮灯 → 选合作玩法**，所有底层设置全部收纳进向导页。
-2. **自动检测手柄品牌 + 实时简洁线条图**：
-   - 自动识别接入的物理手柄类型（Xbox、PlayStation、Nintendo Switch、八位堂、罗技或通用兼容手柄），不预设假定手柄型号。
-   - 内置简洁矢量线条手柄图示：按键高亮、**左右摇杆圆点实时跟着动、LT/RT 扳机实时进度条**，还能按需切换 `Y/X/A/B`、`△/□/×/○`、`X/Y/B/A` 键标。
-3. **所见即所得“点线条图 + 按手柄”改按键**：
-   - 直接在手柄线条图上点击任意按键，再按下实体手柄上的任意键即可绑定；右键可禁用，支持一键切换 QTE 半边合体模式下每个键归左手 / 右手 / 两人都能按。
-4. **多人盲投 + 手机微信/相机扫码投票**：
-   - 最多支持 **3 把实体 XInput 手柄** + **内置局域网二维码网页投票**（同 Wi-Fi 下手机扫一扫即刻加入盲投，人数无上限）。
-   - 支持**无边框失焦定格**（《行尸走肉》设为无边框窗口后，投票自动定格画面防倒计时焦虑）与多种平票轮流拍板规则。
-
----
-
-## 首次游玩安装小插件（约 1 分钟）
-
-Windows 原生会让游戏直读 1 号手柄，因此需要以下两个 Nefarius 官方开源驱动（可直接点击软件首页右上角的提示按钮，或运行 [scripts/install-drivers.bat](scripts/install-drivers.bat) 安装）：
-
-1. **ViGEmBus**（生成唯一的虚拟 Xbox 360 手柄）：https://github.com/nefarius/ViGEmBus/releases
-2. **HidHide**（对游戏隐藏实体手柄，只放行给本工具）：https://github.com/nefarius/HidHide/releases
-
-装好后在软件首页点一下 **“防抢手柄设置”**，软件会自动把自己加入白名单并打开 HidHide 窗口，在 `Devices` 里把你们的实体手柄打勾并勾选底部 `Enable device hiding` 即可。
+1. **250Hz 独立高频采集线程 + 60fps 极简 UI 渲染解耦**
+   - `MergerRunner` 以 250Hz (`4ms`) 采集 XInput 状态，独立驱动 `ViGEmBus` 虚拟 Xbox 360 手柄。
+   - **左栏 2×2 实体手柄检测**：独立显示 `1P`–`4P`（莫兰迪色标 `#3B82F6` / `#E05A47` / `#10B981` / `#D97706`）、设备型号、延迟与电量、实时线框按键与摇杆十字准星。
+   - **右栏虚拟输出监视器 & 输入时间流**：实时显示合并输出与输入来源标注（如 `A [1P]`、`RT [2P]`）以及 4 轨道实时脉冲时间轴。
+2. **4 种合作控制模式**
+   - **剧情热座 (Story Hotseat)**：仅当前控场玩家操作游戏；其余观众按 `A/B/X/Y` 或方向键即可实时投票。
+   - **QTE 救场 (QTE Rescue)**：摇杆/扳机归当前控场玩家，`A/B/X/Y` 面向所有已启用玩家透传救场。
+   - **键位拆分 (Split-Key)**：拆分左右摇杆、扳机与按键分工（如 `1P: LS + X/Y + LB/LT`，`2P: RS + A/B + RB/RT`）。
+   - **自由合并 (Free Merge)**：所有已启用手柄输入合并汇总输出。
+3. **交棒控制 (`LB + RB`) & 防连丢保护 & 双脉冲触觉反馈**
+   - 当前控场玩家同时按下 `LB + RB` 按轮询顺序移交控制权（`1P → 2P → 3P → 4P → 1P`）。
+   - 开启**防连丢保护**后，接棒方需持有满 **3 秒** 且完成至少 **1 次有效按键/摇杆操作** 才允许再次交棒。
+   - 交棒瞬间仅向新控场玩家的物理手柄发送轻柔双短震（`80ms 震 → 60ms 停 → 80ms 震`）。
+4. **瞬态游戏内悬浮窗 (`OverlayWindow`)**
+   - 空闲时 100% 透明不可见，默认**右下角 24px 边距**，鼠标穿透且不抢焦点。
+   - 支持**瞬态按键流水**（`1P · A`，最多 5 条，1.5s 渐隐，300ms 連按 `×2` 去重）、**交棒提示**（`控制权 → 2P`）与**观众投票气泡**（`[A] 2P 4P | [B] 3P`，5 秒无操作消失或控场者按 `A/B/X/Y` 立刻清除）。
 
 ---
 
-## 默认快捷操作
+## 全局快捷键
 
-| 操作 | 手柄触发（可在界面自定义） | 键盘热键 |
-| --- | --- | --- |
-| **显示 / 隐藏瞬态悬浮窗** | — | `Ctrl + Shift + H` |
-| **解锁 / 锁定悬浮窗位置拖动** | — | `Ctrl + Shift + L` |
-| **暂停 / 恢复手柄合并** | — | `Ctrl + Shift + M` |
-| **发起 / 取消盲投** | 短按 `Back / View` 键 | `F8` |
-| **提前结算当前已投票数** | — | `F6` |
-| **切换 轮流带队 ↔ 半边合体 (QTE)** | 同时按下 `L3 + R3` | `F7` |
-| **手动换人 / 对调左右半边** | 同时按下 `Start + Back` | `F9` |
+| 快捷键 | 功能 |
+| --- | --- |
+| `Ctrl + Shift + H` | 显示 / 隐藏悬浮窗 |
+| `Ctrl + Shift + L` | 解锁 / 锁定悬浮窗虚线框拖动 |
+| `Ctrl + Shift + M` | 暂停 / 恢复手柄合并输出 |
+| `LB + RB`（控场手柄） | 移交控制权给下一位玩家 |
 
 ---
 
-<a id="english-guide"></a>
-## English Guide
+## 前置驱动
 
-**2-Controller-in-1 (TwdHotseat)** is a beginner-friendly WPF couch-coop & party voting launcher for single-player narrative and QTE games (*The Walking Dead: The Telltale Definitive Series*, *Detroit: Become Human*, etc.).
+需安装 Nefarius 开源驱动 **ViGEmBus** 与 **HidHide**（点击软件顶部栏 `防抢保护` 按钮可一键检测并提权配置白名单与实体手柄隐藏）：
+- ViGEmBus: https://github.com/nefarius/ViGEmBus/releases
+- HidHide: https://github.com/nefarius/HidHide/releases
+- 或运行 [scripts/install-drivers.bat](scripts/install-drivers.bat)
 
-### Key Features
-- **Beginner-Friendly Dark Gaming UI**: Clean 4-tab sidebar (`Play`, `Visual Mapper`, `Phone QR Party`, `Wizard & Settings`) hiding technical complexity.
-- **Hardware Controller Detection & Live Vector Line-Art Diagram**: Automatically inspects connected HID/XInput controllers (Xbox, PlayStation, Switch, 8BitDo, Logitech, Generic) without hardcoding brands, renders real-time moving analog sticks, trigger fills, and adaptive glyphs (`Y/X/A/B`, `△/□/×/○`, `X/Y/B/A`).
-- **Click-on-Diagram Remapping & Split QTE Mode B**: Click any button on the line-art controller and press your physical button to rebind; cycle per-button Mode B ownership (`LeftHalf`, `RightHalf`, `Both`).
-- **LAN QR Code Phone Voting**: Zero-admin `TcpListener` server + built-in QR code so extra friends scan and blind-vote from their mobile browser.
-
-### Build & Test (.NET 9 SDK)
+## 构建与测试 (.NET 9 SDK)
 ```powershell
 dotnet build TwdHotseat.sln -c Release
 dotnet test TwdHotseat.sln -c Release --no-build
 ```
-
-### License & Third-Party Notice
-- Licensed under the [MIT License](LICENSE).
-- Uses [`Nefarius.ViGEm.Client`](https://github.com/nefarius/ViGEm.NET) and [`QRCoder`](https://github.com/codebude/QRCoder); requires external open-source [ViGEmBus](https://github.com/nefarius/ViGEmBus) and [HidHide](https://github.com/nefarius/HidHide) drivers by Nefarius Software Solutions.
