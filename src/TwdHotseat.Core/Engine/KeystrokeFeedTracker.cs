@@ -46,7 +46,8 @@ public sealed class KeystrokeFeedTracker
         int playerNumber,
         GamepadState current,
         ControllerLabelStyle labelStyle,
-        long timestampMs)
+        long timestampMs,
+        string? playerDisplayName = null)
     {
         if (!_trackers.TryGetValue(playerNumber, out var st))
         {
@@ -55,7 +56,7 @@ public sealed class KeystrokeFeedTracker
         }
 
         var events = new List<OverlayKeystrokeEvent>();
-        string playerLabel = $"{playerNumber}P";
+        string playerLabel = string.IsNullOrWhiteSpace(playerDisplayName) ? $"{playerNumber}P" : playerDisplayName.Trim();
 
         // 1. Digital buttons (rising edge only)
         foreach (var btn in TrackedButtons)

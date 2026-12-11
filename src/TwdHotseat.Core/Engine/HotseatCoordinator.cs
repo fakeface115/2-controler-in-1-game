@@ -11,15 +11,31 @@ public sealed record CoordinatorStepResult(
     IReadOnlyList<SpectatorVoteGroup> VoteGroups,
     bool VotesChanged,
     int AntiConsecutiveRemainingMs,
-    bool HasValidInputSinceHandoff);
+    bool HasValidInputSinceHandoff,
+    HardcoreVoteSnapshot? HardcoreVote = null,
+    HardcoreVoteOutcome? HardcoreOutcome = null);
 
 /// <summary>
 /// Deterministic state machine for 1P-4P Baton Pass (LB+RB), Anti-Consecutive-Pass protection,
-/// double-pulse haptic handoff (80ms/60ms/80ms), and Story Hotseat Spectator Voting.
+/// high-torque double-pulse haptic handoff, Story Hotseat Soft Spectator Voting,
+/// and Hardcore Lock-In Voting (Input Lockout, No Regrets, Instant Early Resolution, Auto-Execute & Tie-Breaker).
 /// </summary>
 public sealed class HotseatCoordinator
 {
-    private static readonly GamepadButtons[] VoteButtons =
+    private enum HapticKind
+    {
+        BatonDoublePulse = 0,
+        LockTick = 1
+    }
+
+    private sealed class ActiveHapticState
+    {
+        public HapticKind Kind { get; init; }
+        public int ElapsedMs { get; set; }
+        public bool SkipNextAdvance { get; set; }
+    }
+
+    private static readonly GamepadButtons[] SoftVoteButtons =
     [
         GamepadButtons.A,
         GamepadButtons.B,
@@ -31,15 +47,34 @@ public sealed class HotseatCoordinator
         GamepadButtons.DPadRight
     ];
 
+    private static readonly GamepadButtons[] HardcoreFaceButtons =
+    [
+        GamepadButtons.A,
+        GamepadButtons.B,
+        GamepadButtons.X,
+        GamepadButtons.Y
+    ];
+
+    private static readonly GamepadButtons[] HardcoreFaceAndDPadButtons =
+    [
+        GamepadButtons.A,
+        GamepadButtons.B,
+        GamepadButtons.X,
+        GamepadButtons.Y,
+        GamepadButtons.DPadUp,
+        GamepadButtons.DPadDown,
+        GamepadButtons.DPadLeft,
+        GamepadButtons.DPadRight
+    ];
+
+    private readonly Func<int, int> _tieRandom;
     private MergerConfig _config;
     private int _activePlayerNumber = 1;
     private int _tokenHeldMs;
-    private bool _hasValidInputSinceHandoff = true; // First player at boot can pass after cooldown or input
+    private bool _hasValidInputSinceHandoff = true;
     private bool _waitingForComboReleaseAfterHandoff;
 
-    private int? _hapticTargetPlayer;
-    private int _hapticElapsedMs;
-
+    private readonly Dictionary<int, ActiveHapticState> _activeHaptics = [];
     private readonly Dictionary<int, GamepadState> _prevCalibrated = [];
     private readonly Dictionary<int, string> _spectatorVotes = [];
     private readonly Dictionary<int, long> _spectatorLastVoteMs = [];
@@ -47,32 +82,86 @@ public sealed class HotseatCoordinator
     private long _totalElapsedMs;
     private long _lastBlockedToastMs = -10000;
 
-    public HotseatCoordinator(MergerConfig config)
+    // Hardcore Voting State
+    private bool _hardcoreVotingActive;
+    private int _voteElapsedMs;
+    private int _voteDurationMs = 3000;
+    private int _expectedVotersCount;
+    private long _lastVoteEndedMs = -10000;
+    private readonly Dictionary<int, GamepadButtons> _lockedVotes = [];
+    private readonly Dictionary<int, GamepadButtons> _heldAtVoteStart = [];
+    private readonly Dictionary<int, int> _viewHoldMs = [];
+    private readonly Dictionary<int, bool> _viewHoldLatched = [];
+    private readonly HashSet<int> _suppressBackStartUntilRelease = [];
+    private bool _uiTriggerVoteRequested;
+    private bool _uiCancelVoteRequested;
+    private HardcoreVoteOutcome? _deferredUiOutcome;
+
+    // Auto-execute virtual pulse after Hardcore Vote resolution
+    private GamepadButtons? _pendingInjectedButton;
+    private int _pendingInjectRemainingMs;
+
+    public HotseatCoordinator(MergerConfig config, Func<int, int>? tieBreakerNext = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
+        _tieRandom = tieBreakerNext ?? (count => Random.Shared.Next(count));
         EnsureValidActivePlayer();
     }
 
     public int ActivePlayerNumber => _activePlayerNumber;
+    public bool IsHardcoreVotingActive => _hardcoreVotingActive;
 
     public void UpdateConfig(MergerConfig config)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         EnsureValidActivePlayer();
-        if (_config.Mode != ControlMode.StoryHotseat)
+
+        if (_config.Mode != ControlMode.StoryHotseat || _config.VotingMode != VotingMode.SoftSuggestion)
         {
             _spectatorVotes.Clear();
+        }
+
+        if (_hardcoreVotingActive && (_config.Mode != ControlMode.StoryHotseat || _config.VotingMode != VotingMode.HardcoreLockIn))
+        {
+            CancelHardcoreVoteInternal(fromUi: true);
         }
     }
 
     public int? TriggerManualBatonPassFromUi()
     {
+        if (_hardcoreVotingActive) return null;
         var enabled = GetEnabledPlayerNumbers();
         if (enabled.Count <= 1) return null;
-        return AdvanceTokenToNext(enabled, bypassProtection: true);
+        return AdvanceTokenToNext(enabled, bypassProtection: true, insideStep: false);
     }
 
-    public CoordinatorStepResult Step(IReadOnlyDictionary<int, GamepadState> rawStatesByPlayer, int elapsedMs)
+    public void TriggerTestHapticsFromUi()
+    {
+        foreach (int p in GetEnabledPlayerNumbers())
+        {
+            EnqueueHaptic(p, HapticKind.BatonDoublePulse, insideStep: false);
+        }
+    }
+
+    public bool TriggerHardcoreVoteFromUi()
+    {
+        if (_config.Mode != ControlMode.StoryHotseat || _config.VotingMode != VotingMode.HardcoreLockIn)
+            return false;
+
+        if (_hardcoreVotingActive)
+        {
+            _uiCancelVoteRequested = true;
+            return true;
+        }
+
+        _uiTriggerVoteRequested = true;
+        return true;
+    }
+
+    public CoordinatorStepResult Step(
+        IReadOnlyDictionary<int, GamepadState> rawStatesByPlayer,
+        int elapsedMs,
+        IReadOnlySet<int>? connectedPlayers = null)
     {
         if (elapsedMs < 0) elapsedMs = 0;
         _totalElapsedMs += elapsedMs;
@@ -89,77 +178,147 @@ public sealed class HotseatCoordinator
             calibrated[p] = InputMerger.Calibrate(raw, _config.StickDeadzonePercent, _config.TriggerThresholdPercent);
         }
 
-        // 2. Track valid input & LB+RB Baton Pass on active player
-        calibrated.TryGetValue(_activePlayerNumber, out var activeCur);
-        _prevCalibrated.TryGetValue(_activePlayerNumber, out var activePrev);
-
-        bool comboHeldNow = activeCur.HasButton(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder);
-        bool comboHeldPrev = activePrev.HasButton(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder);
-
-        if (_waitingForComboReleaseAfterHandoff)
+        // Release Back/Start trigger suppression once player lets go
+        foreach (int p in enabled)
         {
-            if (!activeCur.HasButton(GamepadButtons.LeftShoulder) && !activeCur.HasButton(GamepadButtons.RightShoulder))
-                _waitingForComboReleaseAfterHandoff = false;
-        }
-        else if (!_hasValidInputSinceHandoff)
-        {
-            var nonPassButtons = activeCur.Buttons & ~(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder);
-            if (nonPassButtons != 0 ||
-                activeCur.LeftThumbX != 0 || activeCur.LeftThumbY != 0 ||
-                activeCur.RightThumbX != 0 || activeCur.RightThumbY != 0 ||
-                activeCur.LeftTrigger > 0 || activeCur.RightTrigger > 0)
+            if (_suppressBackStartUntilRelease.Contains(p) &&
+                !calibrated[p].HasButton(GamepadButtons.Back) &&
+                !calibrated[p].HasButton(GamepadButtons.Start))
             {
-                _hasValidInputSinceHandoff = true;
+                _suppressBackStartUntilRelease.Remove(p);
             }
         }
+
+        HardcoreVoteOutcome? outcome = _deferredUiOutcome;
+        _deferredUiOutcome = null;
+
+        // 2. Step Hardcore Voting trigger / state machine (only in StoryHotseat + HardcoreLockIn)
+        if (_config.Mode == ControlMode.StoryHotseat && _config.VotingMode == VotingMode.HardcoreLockIn)
+        {
+            outcome ??= StepHardcoreVoting(enabled, calibrated, elapsedMs, connectedPlayers);
+        }
+        else
+        {
+            _uiTriggerVoteRequested = false;
+            _uiCancelVoteRequested = false;
+            _viewHoldMs.Clear();
+            _viewHoldLatched.Clear();
+        }
+
+        // 3. Baton Pass & Soft Voting only operate when NOT locked by an active Hardcore Vote
+        calibrated.TryGetValue(_activePlayerNumber, out var activeCur);
+        _prevCalibrated.TryGetValue(_activePlayerNumber, out var activePrev);
 
         int? handoffTo = null;
         string? blockedToast = null;
 
-        if (comboHeldNow && !comboHeldPrev && enabled.Count > 1)
+        if (!_hardcoreVotingActive && _pendingInjectRemainingMs <= 0)
         {
-            if (!_config.AntiConsecutivePass || (_tokenHeldMs >= _config.BatonCooldownMs && _hasValidInputSinceHandoff))
+            bool comboHeldNow = activeCur.HasButton(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder);
+            bool comboHeldPrev = activePrev.HasButton(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder);
+
+            if (_waitingForComboReleaseAfterHandoff)
             {
-                handoffTo = AdvanceTokenToNext(enabled, bypassProtection: false);
-                // Strip LB+RB on the handoff frame so game doesn't see accidental shoulder input
-                calibrated[_activePlayerNumber] = activeCur.WithButton(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder, false);
+                if (!activeCur.HasButton(GamepadButtons.LeftShoulder) && !activeCur.HasButton(GamepadButtons.RightShoulder))
+                    _waitingForComboReleaseAfterHandoff = false;
             }
-            else if (_totalElapsedMs - _lastBlockedToastMs >= 900)
+            else if (!_hasValidInputSinceHandoff)
             {
-                _lastBlockedToastMs = _totalElapsedMs;
-                if (_tokenHeldMs < _config.BatonCooldownMs)
+                var nonPassButtons = activeCur.Buttons & ~(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder);
+                if (nonPassButtons != 0 ||
+                    activeCur.LeftThumbX != 0 || activeCur.LeftThumbY != 0 ||
+                    activeCur.RightThumbX != 0 || activeCur.RightThumbY != 0 ||
+                    activeCur.LeftTrigger > 0 || activeCur.RightTrigger > 0)
                 {
-                    double rem = (_config.BatonCooldownMs - _tokenHeldMs) / 1000.0;
-                    blockedToast = $"防连丢保护: {rem:0.0}s 后可交棒";
+                    _hasValidInputSinceHandoff = true;
                 }
-                else
+            }
+
+            if (comboHeldNow && !comboHeldPrev && enabled.Count > 1)
+            {
+                if (!_config.AntiConsecutivePass || (_tokenHeldMs >= _config.BatonCooldownMs && _hasValidInputSinceHandoff))
                 {
-                    blockedToast = "防连丢保护: 请先操作一下再交棒";
+                    handoffTo = AdvanceTokenToNext(enabled, bypassProtection: false, insideStep: true);
+                    calibrated[_activePlayerNumber] = activeCur.WithButton(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder, false);
+                }
+                else if (_totalElapsedMs - _lastBlockedToastMs >= 900)
+                {
+                    _lastBlockedToastMs = _totalElapsedMs;
+                    if (_tokenHeldMs < _config.BatonCooldownMs)
+                    {
+                        double rem = (_config.BatonCooldownMs - _tokenHeldMs) / 1000.0;
+                        blockedToast = $"防连丢保护: {rem:0.0}s 后可交棒";
+                    }
+                    else
+                    {
+                        blockedToast = "防连丢保护: 请先操作一下再交棒";
+                    }
                 }
             }
         }
 
-        // Refresh active state reference if token changed
         calibrated.TryGetValue(_activePlayerNumber, out activeCur);
         _prevCalibrated.TryGetValue(_activePlayerNumber, out activePrev);
 
-        // 3. Spectator Voting (only in StoryHotseat mode)
-        bool votesChanged = StepSpectatorVoting(enabled, calibrated, activeCur, activePrev);
+        // 4. Soft Spectator Voting (only in StoryHotseat + SoftSuggestion)
+        bool votesChanged = StepSoftSpectatorVoting(enabled, calibrated, activeCur, activePrev);
 
-        // 4. Merge output according to active ControlMode
-        var merged = InputMerger.Merge(_config.Mode, _activePlayerNumber, calibrated, enabled);
-        if (handoffTo.HasValue)
+        // 5. Merge virtual output
+        bool justStartedPulse = outcome is { WinningButton: not null };
+        if (!justStartedPulse && _pendingInjectRemainingMs > 0)
         {
-            merged = merged with
+            _pendingInjectRemainingMs -= elapsedMs;
+            if (_pendingInjectRemainingMs <= 0)
             {
-                Output = merged.Output.WithButton(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder, false)
-            };
+                _pendingInjectRemainingMs = 0;
+                _pendingInjectedButton = null;
+            }
         }
 
-        // 5. Step double-pulse haptic feedback (80ms ON -> 60ms OFF -> 80ms ON)
-        var haptics = StepHaptics(elapsedMs, justTriggered: handoffTo.HasValue);
+        MergedOutputFrame merged;
+        if (_hardcoreVotingActive)
+        {
+            // Strict Input Lockout while Hardcore Voting window is active
+            merged = new MergedOutputFrame(
+                GamepadState.Neutral,
+                new OutputProvenance(null, null, null, null, new Dictionary<GamepadButtons, int>()));
+        }
+        else if (_pendingInjectRemainingMs > 0 && _pendingInjectedButton is GamepadButtons winBtn)
+        {
+            // Auto-Execute winning button pulse cleanly before returning control
+            merged = new MergedOutputFrame(
+                GamepadState.Neutral.WithButton(winBtn, true),
+                new OutputProvenance(null, null, null, null, new Dictionary<GamepadButtons, int>
+                {
+                    [winBtn] = _activePlayerNumber
+                }));
+        }
+        else
+        {
+            // Strip suppressed vote-trigger keys so View/Start doesn't leak into the game upon release
+            var sanitized = new Dictionary<int, GamepadState>(calibrated.Count);
+            foreach (var kv in calibrated)
+            {
+                var st = kv.Value;
+                if (_suppressBackStartUntilRelease.Contains(kv.Key))
+                    st = st.WithButton(GamepadButtons.Back | GamepadButtons.Start, false);
+                sanitized[kv.Key] = st;
+            }
 
-        // 6. Save previous calibrated states
+            merged = InputMerger.Merge(_config.Mode, _activePlayerNumber, sanitized, enabled);
+            if (handoffTo.HasValue)
+            {
+                merged = merged with
+                {
+                    Output = merged.Output.WithButton(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder, false)
+                };
+            }
+        }
+
+        // 6. Step independent per-player haptics (Baton double-pulse + Vote lock-in tick)
+        var haptics = StepHaptics(elapsedMs);
+
+        // 7. Save previous calibrated states
         foreach (int p in enabled)
         {
             _prevCalibrated[p] = calibrated[p];
@@ -169,25 +328,284 @@ public sealed class HotseatCoordinator
             ? Math.Max(0, _config.BatonCooldownMs - _tokenHeldMs)
             : 0;
 
+        HardcoreVoteSnapshot? hardcoreSnap = _hardcoreVotingActive
+            ? new HardcoreVoteSnapshot(
+                IsVoting: true,
+                RemainingMs: Math.Max(0, _voteDurationMs - _voteElapsedMs),
+                TotalMs: _voteDurationMs,
+                LockedGroups: BuildHardcoreVoteGroups(),
+                LockedCount: _lockedVotes.Count,
+                ExpectedVotersCount: _expectedVotersCount)
+            : null;
+
         return new CoordinatorStepResult(
             ActivePlayerNumber: _activePlayerNumber,
             OutputFrame: merged,
             HapticOverrides: haptics,
             HandoffToPlayerNumber: handoffTo,
             BlockedPassToast: blockedToast,
-            VoteGroups: BuildVoteGroups(),
+            VoteGroups: BuildSoftVoteGroups(),
             VotesChanged: votesChanged,
             AntiConsecutiveRemainingMs: cooldownRem,
-            HasValidInputSinceHandoff: _hasValidInputSinceHandoff);
+            HasValidInputSinceHandoff: _hasValidInputSinceHandoff,
+            HardcoreVote: hardcoreSnap,
+            HardcoreOutcome: outcome);
     }
 
-    private bool StepSpectatorVoting(
+    private HardcoreVoteOutcome? StepHardcoreVoting(
+        List<int> enabled,
+        Dictionary<int, GamepadState> calibrated,
+        int elapsedMs,
+        IReadOnlySet<int>? connectedPlayers)
+    {
+        if (_uiCancelVoteRequested)
+        {
+            _uiCancelVoteRequested = false;
+            if (_hardcoreVotingActive)
+                return CancelHardcoreVoteInternal(fromUi: true);
+        }
+
+        // Determine expected voter pool (if hardware connection info is provided, don't stall on unplugged enabled slots)
+        var voters = (connectedPlayers is not null && connectedPlayers.Count > 0)
+            ? enabled.Where(p => connectedPlayers.Contains(p)).ToList()
+            : enabled;
+        if (voters.Count == 0) voters = enabled;
+        _expectedVotersCount = voters.Count;
+
+        if (!_hardcoreVotingActive)
+        {
+            if (_pendingInjectRemainingMs > 0)
+                return null;
+
+            bool uiTriggered = _uiTriggerVoteRequested;
+            _uiTriggerVoteRequested = false;
+
+            int? triggerPlayer = uiTriggered ? 0 : DetectVoteTrigger(enabled, calibrated, elapsedMs);
+            if (triggerPlayer.HasValue && (uiTriggered || (_totalElapsedMs - _lastVoteEndedMs) >= 400))
+            {
+                BeginHardcoreVote(enabled, calibrated, triggerPlayer.Value);
+            }
+            return null;
+        }
+
+        // Already voting: allow manual re-trigger cancel after 350ms safety guard
+        _voteElapsedMs += elapsedMs;
+        if (_voteElapsedMs >= 350)
+        {
+            int? cancelPlayer = DetectVoteTrigger(enabled, calibrated, elapsedMs);
+            if (cancelPlayer.HasValue)
+            {
+                if (cancelPlayer.Value > 0)
+                    _suppressBackStartUntilRelease.Add(cancelPlayer.Value);
+                return CancelHardcoreVoteInternal(fromUi: false);
+            }
+        }
+
+        // Collect strictly first-press Lock-In votes (No Regrets)
+        var candidates = _config.AllowDPadVote ? HardcoreFaceAndDPadButtons : HardcoreFaceButtons;
+        foreach (int p in enabled)
+        {
+            calibrated.TryGetValue(p, out var cur);
+            _prevCalibrated.TryGetValue(p, out var prev);
+
+            // Clear buttons that were held prior to voting once released
+            if (_heldAtVoteStart.TryGetValue(p, out var held))
+            {
+                _heldAtVoteStart[p] = held & cur.Buttons;
+            }
+
+            // Strict First-Press Lock: once recorded, ignore all subsequent inputs from this player
+            if (_lockedVotes.ContainsKey(p))
+                continue;
+
+            // Opening grace window against trigger-frame residual button noise
+            if (_voteElapsedMs < _config.VoteStartGraceMs)
+                continue;
+
+            var stillHeldFromStart = _heldAtVoteStart.GetValueOrDefault(p);
+            foreach (var btn in candidates)
+            {
+                bool rising = cur.HasButton(btn) && !prev.HasButton(btn);
+                bool wasPreHeld = (stillHeldFromStart & btn) != 0;
+                if (rising && !wasPreHeld)
+                {
+                    _lockedVotes[p] = btn;
+                    if (_config.VoteLockHaptic)
+                    {
+                        EnqueueHaptic(p, HapticKind.LockTick, insideStep: true);
+                    }
+                    break;
+                }
+            }
+        }
+
+        // Instant Early Resolution when ALL expected players have locked in
+        bool allLocked = voters.Count > 0 && voters.All(p => _lockedVotes.ContainsKey(p));
+        if (allLocked || _voteElapsedMs >= _voteDurationMs)
+        {
+            return ResolveHardcoreVote(enabled, calibrated);
+        }
+
+        return null;
+    }
+
+    private int? DetectVoteTrigger(List<int> enabled, Dictionary<int, GamepadState> calibrated, int elapsedMs)
+    {
+        foreach (int p in enabled)
+        {
+            calibrated.TryGetValue(p, out var cur);
+            _prevCalibrated.TryGetValue(p, out var prev);
+
+            switch (_config.VoteTrigger)
+            {
+                case VoteTriggerKind.ViewPlusStart:
+                    if (cur.HasButton(GamepadButtons.Back | GamepadButtons.Start) &&
+                        !prev.HasButton(GamepadButtons.Back | GamepadButtons.Start))
+                    {
+                        return p;
+                    }
+                    break;
+
+                case VoteTriggerKind.ViewSingle:
+                    if (cur.HasButton(GamepadButtons.Back) && !prev.HasButton(GamepadButtons.Back))
+                    {
+                        return p;
+                    }
+                    break;
+
+                case VoteTriggerKind.ViewHold:
+                    if (cur.HasButton(GamepadButtons.Back))
+                    {
+                        int held = _viewHoldMs.GetValueOrDefault(p) + elapsedMs;
+                        _viewHoldMs[p] = held;
+                        if (held >= 250 && !_viewHoldLatched.GetValueOrDefault(p))
+                        {
+                            _viewHoldLatched[p] = true;
+                            return p;
+                        }
+                    }
+                    else
+                    {
+                        _viewHoldMs[p] = 0;
+                        _viewHoldLatched[p] = false;
+                    }
+                    break;
+            }
+        }
+        return null;
+    }
+
+    private void BeginHardcoreVote(List<int> enabled, Dictionary<int, GamepadState> calibrated, int triggerPlayer)
+    {
+        _hardcoreVotingActive = true;
+        _voteElapsedMs = 0;
+        _voteDurationMs = Math.Clamp(_config.HardcoreVoteDurationMs, 2000, 5000);
+        _lockedVotes.Clear();
+        _heldAtVoteStart.Clear();
+        _spectatorVotes.Clear();
+
+        foreach (int p in enabled)
+        {
+            _heldAtVoteStart[p] = calibrated.GetValueOrDefault(p).Buttons;
+        }
+
+        if (triggerPlayer > 0)
+        {
+            _suppressBackStartUntilRelease.Add(triggerPlayer);
+        }
+    }
+
+    private HardcoreVoteOutcome ResolveHardcoreVote(List<int> enabled, Dictionary<int, GamepadState> calibrated)
+    {
+        _hardcoreVotingActive = false;
+        _lastVoteEndedMs = _totalElapsedMs;
+        MarkAnyHeldBackStartSuppressed(enabled, calibrated);
+
+        if (_lockedVotes.Count == 0)
+        {
+            return new HardcoreVoteOutcome(null, null, WasTieBreaker: false, ZeroVotes: true, Cancelled: false);
+        }
+
+        var counts = new Dictionary<GamepadButtons, int>();
+        foreach (var btn in _lockedVotes.Values)
+        {
+            counts[btn] = counts.GetValueOrDefault(btn) + 1;
+        }
+
+        int maxVotes = counts.Values.Max();
+        var topButtons = counts.Where(kv => kv.Value == maxVotes).Select(kv => kv.Key).ToList();
+
+        GamepadButtons winner;
+        bool wasTie = false;
+
+        if (topButtons.Count == 1)
+        {
+            winner = topButtons[0];
+        }
+        else if (_config.TieBreakerRule == VoteTieBreakerRule.ActivePlayerWins &&
+                 _lockedVotes.TryGetValue(_activePlayerNumber, out var activeChoice) &&
+                 topButtons.Contains(activeChoice))
+        {
+            winner = activeChoice;
+            wasTie = false;
+        }
+        else
+        {
+            int pick = topButtons.Count > 1 ? Math.Clamp(_tieRandom(topButtons.Count), 0, topButtons.Count - 1) : 0;
+            winner = topButtons[pick];
+            wasTie = true;
+        }
+
+        _pendingInjectedButton = winner;
+        _pendingInjectRemainingMs = Math.Clamp(_config.VoteExecutePulseMs, 80, 150);
+        _lockedVotes.Clear();
+        _heldAtVoteStart.Clear();
+
+        return new HardcoreVoteOutcome(
+            winner,
+            FormatVoteButton(winner),
+            WasTieBreaker: wasTie,
+            ZeroVotes: false,
+            Cancelled: false);
+    }
+
+    private HardcoreVoteOutcome CancelHardcoreVoteInternal(bool fromUi)
+    {
+        _hardcoreVotingActive = false;
+        _lastVoteEndedMs = _totalElapsedMs;
+        _lockedVotes.Clear();
+        _heldAtVoteStart.Clear();
+        _pendingInjectedButton = null;
+        _pendingInjectRemainingMs = 0;
+
+        var outcome = new HardcoreVoteOutcome(null, null, WasTieBreaker: false, ZeroVotes: false, Cancelled: true);
+        if (fromUi)
+        {
+            // Also keep immediate cancellation clean if triggered outside Step()
+            _uiCancelVoteRequested = false;
+        }
+        return outcome;
+    }
+
+    private void MarkAnyHeldBackStartSuppressed(List<int> enabled, Dictionary<int, GamepadState> calibrated)
+    {
+        foreach (int p in enabled)
+        {
+            if (calibrated.TryGetValue(p, out var st) &&
+                (st.HasButton(GamepadButtons.Back) || st.HasButton(GamepadButtons.Start)))
+            {
+                _suppressBackStartUntilRelease.Add(p);
+            }
+        }
+    }
+
+    private bool StepSoftSpectatorVoting(
         List<int> enabled,
         Dictionary<int, GamepadState> calibrated,
         GamepadState activeCur,
         GamepadState activePrev)
     {
-        if (_config.Mode != ControlMode.StoryHotseat)
+        if (_config.Mode != ControlMode.StoryHotseat || _config.VotingMode != VotingMode.SoftSuggestion)
         {
             if (_spectatorVotes.Count > 0)
             {
@@ -219,7 +637,7 @@ public sealed class HotseatCoordinator
             calibrated.TryGetValue(p, out var cur);
             _prevCalibrated.TryGetValue(p, out var prev);
 
-            foreach (var btn in VoteButtons)
+            foreach (var btn in SoftVoteButtons)
             {
                 if (cur.HasButton(btn) && !prev.HasButton(btn))
                 {
@@ -249,39 +667,70 @@ public sealed class HotseatCoordinator
         return changed;
     }
 
-    private Dictionary<int, RumbleState?> StepHaptics(int elapsedMs, bool justTriggered)
+    private void EnqueueHaptic(int playerNumber, HapticKind kind, bool insideStep)
+    {
+        _activeHaptics[playerNumber] = new ActiveHapticState
+        {
+            Kind = kind,
+            ElapsedMs = 0,
+            SkipNextAdvance = insideStep
+        };
+    }
+
+    private Dictionary<int, RumbleState?> StepHaptics(int elapsedMs)
     {
         var dict = new Dictionary<int, RumbleState?>();
-        if (!_hapticTargetPlayer.HasValue || !_config.HapticHandoff)
-        {
-            _hapticTargetPlayer = null;
+        if (_activeHaptics.Count == 0)
             return dict;
+
+        var finished = new List<int>();
+        foreach (var (playerNum, st) in _activeHaptics)
+        {
+            if (st.SkipNextAdvance)
+                st.SkipNextAdvance = false;
+            else
+                st.ElapsedMs += elapsedMs;
+
+            RumbleState pulse;
+            if (st.Kind == HapticKind.BatonDoublePulse)
+            {
+                // High-torque unmistakable double tap: 105ms ON -> 65ms OFF -> 105ms ON
+                if (st.ElapsedMs < 105)
+                    pulse = new RumbleState(220, 175);
+                else if (st.ElapsedMs < 170)
+                    pulse = RumbleState.Zero;
+                else if (st.ElapsedMs < 275)
+                    pulse = new RumbleState(220, 175);
+                else
+                {
+                    dict[playerNum] = RumbleState.Zero;
+                    finished.Add(playerNum);
+                    continue;
+                }
+            }
+            else
+            {
+                // Crisp Lock-In confirmation tick: 55ms @ high torque
+                if (st.ElapsedMs < 55)
+                    pulse = new RumbleState(220, 190);
+                else
+                {
+                    dict[playerNum] = RumbleState.Zero;
+                    finished.Add(playerNum);
+                    continue;
+                }
+            }
+
+            dict[playerNum] = pulse;
         }
 
-        if (!justTriggered)
-            _hapticElapsedMs += elapsedMs;
+        foreach (int p in finished)
+            _activeHaptics.Remove(p);
 
-        // Schedule: 0..80ms ON, 80..140ms OFF, 140..220ms ON, >=220ms DONE
-        RumbleState pulse;
-        if (_hapticElapsedMs < 80)
-            pulse = new RumbleState(95, 55);
-        else if (_hapticElapsedMs < 140)
-            pulse = RumbleState.Zero;
-        else if (_hapticElapsedMs < 220)
-            pulse = new RumbleState(95, 55);
-        else
-        {
-            dict[_hapticTargetPlayer.Value] = RumbleState.Zero;
-            _hapticTargetPlayer = null;
-            _hapticElapsedMs = 0;
-            return dict;
-        }
-
-        dict[_hapticTargetPlayer.Value] = pulse;
         return dict;
     }
 
-    private int AdvanceTokenToNext(List<int> enabled, bool bypassProtection)
+    private int AdvanceTokenToNext(List<int> enabled, bool bypassProtection, bool insideStep)
     {
         int idx = enabled.IndexOf(_activePlayerNumber);
         int nextIdx = idx >= 0 ? (idx + 1) % enabled.Count : 0;
@@ -293,11 +742,9 @@ public sealed class HotseatCoordinator
 
         if (_config.HapticHandoff)
         {
-            _hapticTargetPlayer = _activePlayerNumber;
-            _hapticElapsedMs = 0;
+            EnqueueHaptic(_activePlayerNumber, HapticKind.BatonDoublePulse, insideStep);
         }
 
-        // Clear any vote previously cast by the player who just became active
         _spectatorVotes.Remove(_activePlayerNumber);
         return _activePlayerNumber;
     }
@@ -324,7 +771,13 @@ public sealed class HotseatCoordinator
             .ToList();
     }
 
-    private IReadOnlyList<SpectatorVoteGroup> BuildVoteGroups()
+    private string GetPlayerDisplayName(int playerNumber)
+    {
+        var slot = _config.Players.FirstOrDefault(p => p.PlayerNumber == playerNumber);
+        return slot?.EffectiveName ?? $"{playerNumber}P";
+    }
+
+    private IReadOnlyList<SpectatorVoteGroup> BuildSoftVoteGroups()
     {
         if (_spectatorVotes.Count == 0)
             return [];
@@ -341,7 +794,36 @@ public sealed class HotseatCoordinator
                 .ToList();
 
             if (voters.Count > 0)
-                groups.Add(new SpectatorVoteGroup(key, voters));
+            {
+                var names = voters.Select(GetPlayerDisplayName).ToList();
+                groups.Add(new SpectatorVoteGroup(key, voters, names));
+            }
+        }
+
+        return groups;
+    }
+
+    private IReadOnlyList<SpectatorVoteGroup> BuildHardcoreVoteGroups()
+    {
+        if (_lockedVotes.Count == 0)
+            return [];
+
+        string[] order = ["A", "B", "X", "Y", "↑", "↓", "←", "→"];
+        var groups = new List<SpectatorVoteGroup>();
+
+        foreach (string key in order)
+        {
+            var voters = _lockedVotes
+                .Where(kv => FormatVoteButton(kv.Value) == key)
+                .Select(kv => kv.Key)
+                .OrderBy(n => n)
+                .ToList();
+
+            if (voters.Count > 0)
+            {
+                var names = voters.Select(GetPlayerDisplayName).ToList();
+                groups.Add(new SpectatorVoteGroup(key, voters, names));
+            }
         }
 
         return groups;

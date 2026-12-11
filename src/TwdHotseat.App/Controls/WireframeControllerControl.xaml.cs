@@ -51,24 +51,26 @@ public partial class WireframeControllerControl : UserControl
     public void UpdatePhysicalState(GamepadState s, int playerNumber, bool showCoordinates = true)
     {
         var accent = GetMorandiBrush(playerNumber);
-        UpdateCore(s, _ => accent, showCoordinates, provenance: null);
+        UpdateCore(s, _ => accent, showCoordinates, provenance: null, playerNames: null);
     }
 
-    public void UpdateVirtualMergedState(MergedOutputFrame frame)
+    public void UpdateVirtualMergedState(MergedOutputFrame frame, IReadOnlyDictionary<int, string>? playerNames = null)
     {
         var prov = frame.Provenance;
         UpdateCore(
             frame.Output,
             btn => prov.ButtonSources.TryGetValue(btn, out int srcP) ? GetMorandiBrush(srcP) : GetMorandiBrush(1),
             showCoordinates: true,
-            provenance: prov);
+            provenance: prov,
+            playerNames: playerNames);
     }
 
     private void UpdateCore(
         GamepadState s,
         Func<GamepadButtons, SolidColorBrush> btnColorResolver,
         bool showCoordinates,
-        OutputProvenance? provenance)
+        OutputProvenance? provenance,
+        IReadOnlyDictionary<int, string>? playerNames)
     {
         // Triggers
         int ltPct = (int)Math.Round(s.LeftTrigger / 255.0 * 100.0);
@@ -137,13 +139,13 @@ public partial class WireframeControllerControl : UserControl
             return;
         }
 
-        UpdateProvenanceTag(ProvLS, TxtProvLS, provenance.LeftStickSource, "LS");
-        UpdateProvenanceTag(ProvRS, TxtProvRS, provenance.RightStickSource, "RS");
-        UpdateProvenanceTag(ProvLT, TxtProvLT, provenance.LeftTriggerSource, "LT");
-        UpdateProvenanceTag(ProvRT, TxtProvRT, provenance.RightTriggerSource, "RT");
+        UpdateProvenanceTag(ProvLS, TxtProvLS, provenance.LeftStickSource, "LS", playerNames);
+        UpdateProvenanceTag(ProvRS, TxtProvRS, provenance.RightStickSource, "RS", playerNames);
+        UpdateProvenanceTag(ProvLT, TxtProvLT, provenance.LeftTriggerSource, "LT", playerNames);
+        UpdateProvenanceTag(ProvRT, TxtProvRT, provenance.RightTriggerSource, "RT", playerNames);
 
         var activeFace = provenance.ButtonSources
-            .Select(kv => $"{ShortBtn(kv.Key)} [{kv.Value}P]")
+            .Select(kv => $"{ShortBtn(kv.Key)} [{ResolveTag(kv.Value, playerNames)}]")
             .ToList();
 
         if (activeFace.Count > 0)
@@ -159,18 +161,28 @@ public partial class WireframeControllerControl : UserControl
         }
     }
 
-    private static void UpdateProvenanceTag(Border pill, TextBlock txt, int? sourcePlayer, string label)
+    private static void UpdateProvenanceTag(Border pill, TextBlock txt, int? sourcePlayer, string label, IReadOnlyDictionary<int, string>? playerNames)
     {
         if (sourcePlayer is int p)
         {
             pill.Background = GetMorandiBrush(p);
-            txt.Text = $"{label} [{p}P]";
+            txt.Text = $"{label} [{ResolveTag(p, playerNames)}]";
             pill.Visibility = Visibility.Visible;
         }
         else
         {
             pill.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private static string ResolveTag(int playerNumber, IReadOnlyDictionary<int, string>? playerNames)
+    {
+        if (playerNames is not null && playerNames.TryGetValue(playerNumber, out var name) && !string.IsNullOrWhiteSpace(name))
+        {
+            string t = name.Trim();
+            return t.Length > 6 ? t[..6] : t;
+        }
+        return $"{playerNumber}P";
     }
 
     private static void SetButtonState(Border bd, TextBlock txt, bool pressed, SolidColorBrush activeBrush)

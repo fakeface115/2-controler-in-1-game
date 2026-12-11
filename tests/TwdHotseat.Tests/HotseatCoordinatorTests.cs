@@ -9,6 +9,7 @@ public class HotseatCoordinatorTests
     private static MergerConfig CreateThreePlayerConfig() => new()
     {
         Mode = ControlMode.StoryHotseat,
+        VotingMode = VotingMode.SoftSuggestion,
         AntiConsecutivePass = true,
         BatonCooldownMs = 3000,
         HapticHandoff = true,
@@ -58,7 +59,7 @@ public class HotseatCoordinatorTests
     }
 
     [Fact]
-    public void BatonPass_EmitsDoubleShortHapticPulse80_60_80ExclusivelyToNewActivePlayer()
+    public void BatonPass_EmitsDoubleShortHighTorqueHapticPulseExclusivelyToNewActivePlayer()
     {
         var cfg = CreateThreePlayerConfig();
         var coord = new HotseatCoordinator(cfg);
@@ -68,19 +69,19 @@ public class HotseatCoordinatorTests
         var handoff = coord.Step(new Dictionary<int, GamepadState> { [1] = passCombo }, 4);
 
         Assert.Equal(2, handoff.ActivePlayerNumber);
-        Assert.True(handoff.HapticOverrides.TryGetValue(2, out var p2Pulse1) && p2Pulse1!.Value.LargeMotor > 0);
+        Assert.True(handoff.HapticOverrides.TryGetValue(2, out var p2Pulse1) && p2Pulse1!.Value.LargeMotor >= 200);
         Assert.False(handoff.HapticOverrides.ContainsKey(1));
 
-        // 80ms later -> enters 60ms OFF gap
-        var offGap = coord.Step(new Dictionary<int, GamepadState>(), 80);
+        // 105ms later -> enters 65ms OFF gap
+        var offGap = coord.Step(new Dictionary<int, GamepadState>(), 105);
         Assert.Equal(RumbleState.Zero, offGap.HapticOverrides[2]);
 
-        // 60ms later -> enters second 80ms ON pulse
-        var on2 = coord.Step(new Dictionary<int, GamepadState>(), 60);
-        Assert.True(on2.HapticOverrides[2]!.Value.LargeMotor > 0);
+        // 65ms later -> enters second 105ms ON pulse
+        var on2 = coord.Step(new Dictionary<int, GamepadState>(), 65);
+        Assert.True(on2.HapticOverrides[2]!.Value.LargeMotor >= 200);
 
-        // 85ms later -> haptic finishes cleanly
-        var done = coord.Step(new Dictionary<int, GamepadState>(), 85);
+        // 110ms later -> haptic finishes cleanly
+        var done = coord.Step(new Dictionary<int, GamepadState>(), 110);
         Assert.Equal(RumbleState.Zero, done.HapticOverrides[2]);
     }
 
@@ -156,5 +157,127 @@ public class HotseatCoordinatorTests
         Assert.True(free.Output.HasButton(GamepadButtons.Y | GamepadButtons.A | GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder));
         Assert.Equal(180, free.Output.LeftTrigger);
         Assert.Equal(220, free.Output.RightTrigger);
+    }
+
+    [Fact]
+    public void HardcoreVoting_LockInNoRegrets_InputLockout_EarlyResolutionAndAutoExecute()
+    {
+        var cfg = CreateThreePlayerConfig();
+        cfg.VotingMode = VotingMode.HardcoreLockIn;
+        cfg.VoteTrigger = VoteTriggerKind.ViewPlusStart;
+        cfg.VoteStartGraceMs = 120;
+        cfg.VoteExecutePulseMs = 120;
+        cfg.Players[0].Nickname = "小明";
+        cfg.Players[1].Nickname = "小红";
+        cfg.Players[2].Nickname = "阿强";
+
+        var coord = new HotseatCoordinator(cfg);
+
+        // 1P holds A BEFORE voting opens (must not lock in prematurely!)
+        var preHeld = GamepadState.Neutral.WithButton(GamepadButtons.A | GamepadButtons.Back | GamepadButtons.Start, true);
+        var openStep = coord.Step(new Dictionary<int, GamepadState> { [1] = preHeld }, 10);
+        Assert.NotNull(openStep.HardcoreVote);
+        Assert.True(openStep.HardcoreVote!.IsVoting);
+        Assert.Equal(GamepadState.Neutral, openStep.OutputFrame.Output); // Input Lockout
+
+        // Release keys and pass 120ms opening grace window; normal stick movement must STILL be locked out
+        coord.Step(new Dictionary<int, GamepadState>(), 130);
+        var moveAttempt = coord.Step(new Dictionary<int, GamepadState>
+        {
+            [1] = new GamepadState(GamepadButtons.None, 0, 0, 28000, 0, 0, 0)
+        }, 10);
+        Assert.Equal(GamepadState.Neutral, moveAttempt.OutputFrame.Output);
+        Assert.Empty(moveAttempt.HardcoreVote!.LockedGroups);
+
+        // 1P locks B (receives 55ms haptic tick), 2P locks X, then 1P tries to cheat & change to A (must be ignored!)
+        var v1 = coord.Step(new Dictionary<int, GamepadState>
+        {
+            [1] = GamepadState.Neutral.WithButton(GamepadButtons.B, true),
+            [2] = GamepadState.Neutral.WithButton(GamepadButtons.X, true)
+        }, 10);
+        Assert.True(v1.HapticOverrides[1]!.Value.LargeMotor >= 200);
+        Assert.True(v1.HapticOverrides[2]!.Value.LargeMotor >= 200);
+        Assert.Equal(2, v1.HardcoreVote!.LockedCount);
+        Assert.Contains("小明", v1.HardcoreVote.LockedGroups.SelectMany(g => g.PlayerNames!));
+
+        coord.Step(new Dictionary<int, GamepadState>(), 10);
+        var regretAttempt = coord.Step(new Dictionary<int, GamepadState>
+        {
+            [1] = GamepadState.Neutral.WithButton(GamepadButtons.A, true)
+        }, 10);
+        Assert.Equal(2, regretAttempt.HardcoreVote!.LockedCount); // Still B for 1P!
+
+        // 3P votes B -> ALL 3 enabled players locked -> Instant Early Resolution & Auto-Execute B!
+        var resolved = coord.Step(new Dictionary<int, GamepadState>
+        {
+            [3] = GamepadState.Neutral.WithButton(GamepadButtons.B, true)
+        }, 10);
+        Assert.Null(resolved.HardcoreVote);
+        Assert.NotNull(resolved.HardcoreOutcome);
+        Assert.Equal(GamepadButtons.B, resolved.HardcoreOutcome!.WinningButton);
+        Assert.False(resolved.HardcoreOutcome.WasTieBreaker);
+        Assert.True(resolved.OutputFrame.Output.HasButton(GamepadButtons.B));
+
+        // After 120ms pulse completes, winning button releases cleanly (KeyUp)
+        var afterPulse = coord.Step(new Dictionary<int, GamepadState>(), 130);
+        Assert.False(afterPulse.OutputFrame.Output.HasButton(GamepadButtons.B));
+    }
+
+    [Fact]
+    public void HardcoreVoting_TieBreakerAndZeroVotes_WorkDeterministically()
+    {
+        var cfg = new MergerConfig
+        {
+            Mode = ControlMode.StoryHotseat,
+            VotingMode = VotingMode.HardcoreLockIn,
+            VoteTrigger = VoteTriggerKind.ViewSingle,
+            HardcoreVoteDurationMs = 3000,
+            VoteStartGraceMs = 0,
+            TieBreakerRule = VoteTieBreakerRule.Random,
+            Players =
+            [
+                new PlayerSlotConfig { PlayerNumber = 1, Nickname = "甲", Enabled = true, XInputSlot = 0 },
+                new PlayerSlotConfig { PlayerNumber = 2, Nickname = "乙", Enabled = true, XInputSlot = 1 }
+            ]
+        };
+
+        // Tie-breaker always picks index 1 ([A, Y] -> Y)
+        var coord = new HotseatCoordinator(cfg, tieBreakerNext: _ => 1);
+
+        coord.Step(new Dictionary<int, GamepadState> { [1] = GamepadState.Neutral.WithButton(GamepadButtons.Back, true) }, 4);
+        coord.Step(new Dictionary<int, GamepadState>(), 10);
+
+        var tie = coord.Step(new Dictionary<int, GamepadState>
+        {
+            [1] = GamepadState.Neutral.WithButton(GamepadButtons.A, true),
+            [2] = GamepadState.Neutral.WithButton(GamepadButtons.Y, true)
+        }, 10);
+
+        Assert.NotNull(tie.HardcoreOutcome);
+        Assert.True(tie.HardcoreOutcome!.WasTieBreaker);
+        Assert.Equal(GamepadButtons.Y, tie.HardcoreOutcome.WinningButton);
+        Assert.True(tie.OutputFrame.Output.HasButton(GamepadButtons.Y));
+
+        // Let pulse finish & cooldown expire, open a vote and cast ZERO votes -> resumes safely
+        coord.Step(new Dictionary<int, GamepadState>(), 500);
+        coord.TriggerHardcoreVoteFromUi();
+        var opened = coord.Step(new Dictionary<int, GamepadState>(), 10);
+        Assert.NotNull(opened.HardcoreVote);
+
+        var expired = coord.Step(new Dictionary<int, GamepadState>(), 3000);
+        Assert.NotNull(expired.HardcoreOutcome);
+        Assert.True(expired.HardcoreOutcome!.ZeroVotes);
+        Assert.Null(expired.HardcoreOutcome.WinningButton);
+        Assert.Equal(GamepadState.Neutral, expired.OutputFrame.Output);
+    }
+
+    [Fact]
+    public void KeystrokeFeedTracker_PropagatesCustomPlayerNickname()
+    {
+        var tracker = new KeystrokeFeedTracker();
+        var events = tracker.Sample(1, GamepadState.Neutral.WithButton(GamepadButtons.X, true), ControllerLabelStyle.Xbox, 100, "小明");
+        Assert.Single(events);
+        Assert.Equal("小明", events[0].PlayerLabel);
+        Assert.Equal("X", events[0].DisplayKeycap);
     }
 }

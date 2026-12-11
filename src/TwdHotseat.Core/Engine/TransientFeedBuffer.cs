@@ -6,7 +6,7 @@ public sealed class TransientBadgeItem
 {
     public long Id { get; init; }
     public int PlayerNumber { get; init; }
-    public string PlayerLabel { get; init; } = string.Empty;
+    public string PlayerLabel { get; set; } = string.Empty;
     public string DedupeKey { get; init; } = string.Empty;
     public string KeycapText { get; set; } = string.Empty;
     public int RepeatCount { get; set; } = 1;
@@ -48,6 +48,7 @@ public sealed class TransientFeedBuffer
                 (ev.TimestampMs - existing.LastHitTimestampMs) <= DedupeWindowMs)
             {
                 existing.RepeatCount++;
+                existing.PlayerLabel = ev.PlayerLabel;
                 existing.KeycapText = ev.DisplayKeycap;
                 existing.LastHitTimestampMs = ev.TimestampMs;
                 existing.ExpiresAtMs = ev.TimestampMs + DefaultLifetimeMs;

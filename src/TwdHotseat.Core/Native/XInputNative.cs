@@ -92,6 +92,9 @@ public sealed class XInputControllerReader : IControllerReader
     {
         [DllImport("xinput9_1_0.dll", EntryPoint = "XInputGetState")]
         public static extern int GetState(int dwUserIndex, out XInputStateNative pState);
+
+        [DllImport("xinput9_1_0.dll", EntryPoint = "XInputSetState")]
+        public static extern int SetState(int dwUserIndex, ref XInputVibrationNative pVibration);
     }
 
     private bool _useFallback910;
@@ -176,7 +179,7 @@ public sealed class XInputControllerReader : IControllerReader
 
     public void SetRumble(int userIndex, RumbleState rumble)
     {
-        if (_useFallback910 || userIndex is < 0 or > 3)
+        if (userIndex is < 0 or > 3)
             return;
 
         var vib = new XInputVibrationNative
@@ -187,11 +190,15 @@ public sealed class XInputControllerReader : IControllerReader
 
         try
         {
-            XInput14.SetState(userIndex, ref vib);
+            if (!_useFallback910)
+                XInput14.SetState(userIndex, ref vib);
+            else
+                XInput910.SetState(userIndex, ref vib);
         }
         catch (DllNotFoundException)
         {
             _useFallback910 = true;
+            try { XInput910.SetState(userIndex, ref vib); } catch { }
         }
     }
 }

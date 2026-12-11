@@ -10,7 +10,10 @@ public sealed record MergerUiSnapshot(
     IReadOnlyList<PlayerTelemetry> Players,
     MergedOutputFrame VirtualOutput,
     int ActivePlayerNumber,
+    string ActivePlayerName,
     ControlMode Mode,
+    VotingMode VotingMode,
+    VoteTriggerKind VoteTrigger,
     double LatencyMs,
     int SampleRateHz,
     bool IsMergingPaused,
@@ -18,6 +21,7 @@ public sealed record MergerUiSnapshot(
     int AntiConsecutiveRemainingMs,
     bool HasValidInputSinceHandoff,
     IReadOnlyList<SpectatorVoteGroup> VoteGroups,
+    HardcoreVoteSnapshot? HardcoreVote,
     IReadOnlyList<TimelinePulseItem> RecentTimelinePulses);
 
 /// <summary>
@@ -44,6 +48,8 @@ public sealed class MergerRunner : IDisposable
 
     private RumbleState _latestGameRumble = RumbleState.Zero;
     private readonly RumbleState[] _lastSentRumble = new RumbleState[4];
+    private readonly long[] _lastRumbleWriteMs = new long[4];
+    private readonly int[] _zeroConfirmRemaining = new int[4];
     private readonly ControllerBatteryInfo[] _cachedBatteries = new ControllerBatteryInfo[4];
     private readonly ControllerSlotSummary?[] _cachedSlotSummaries = new ControllerSlotSummary?[4];
 
@@ -54,8 +60,10 @@ public sealed class MergerRunner : IDisposable
     private bool _prevCtrlShiftH, _prevCtrlShiftL, _prevCtrlShiftM;
 
     public event Action<OverlayKeystrokeEvent>? KeystrokeRaised;
-    public event Action<int>? BatonHandoffRaised;
+    public event Action<int, string>? BatonHandoffRaised;
     public event Action<IReadOnlyList<SpectatorVoteGroup>>? SpectatorVotesChanged;
+    public event Action<HardcoreVoteSnapshot?>? HardcoreVoteUpdated;
+    public event Action<HardcoreVoteOutcome>? HardcoreVoteResolved;
     public event Action<OverlayToastEvent>? ToastRaised;
     public event Action<bool>? OverlayEnabledChanged;
     public event Action? OverlayUnlockToggleRequested;
@@ -116,14 +124,39 @@ public sealed class MergerRunner : IDisposable
     public void TriggerManualBatonPass()
     {
         int? next;
+        string name = string.Empty;
         lock (_lock)
         {
             next = _coordinator.TriggerManualBatonPassFromUi();
+            if (next.HasValue)
+                name = ResolvePlayerNameUnsafe(next.Value);
         }
         if (next.HasValue)
         {
-            BatonHandoffRaised?.Invoke(next.Value);
+            BatonHandoffRaised?.Invoke(next.Value, name);
         }
+    }
+
+    public void TriggerHardcoreVote()
+    {
+        bool ok;
+        lock (_lock)
+        {
+            ok = _coordinator.TriggerHardcoreVoteFromUi();
+        }
+        if (!ok)
+        {
+            ToastRaised?.Invoke(new OverlayToastEvent("请先切到【剧情热座 + 硬核锁票】模式", OverlayToastTone.Warning, 1400));
+        }
+    }
+
+    public void TriggerTestHaptics()
+    {
+        lock (_lock)
+        {
+            _coordinator.TriggerTestHapticsFromUi();
+        }
+        ToastRaised?.Invoke(new OverlayToastEvent("已向已启用手柄发送测试双震动", OverlayToastTone.Info, 1300));
     }
 
     public void ToggleMergingPaused()
@@ -177,7 +210,6 @@ public sealed class MergerRunner : IDisposable
 
         lock (_lock)
         {
-            // Keep currently valid non-virtual bindings; reassign missing/colliding enabled slots
             var used = new HashSet<int>();
             foreach (var p in _config.Players)
             {
@@ -215,6 +247,12 @@ public sealed class MergerRunner : IDisposable
         }
     }
 
+    private string ResolvePlayerNameUnsafe(int playerNumber)
+    {
+        return _config.Players.FirstOrDefault(p => p.PlayerNumber == playerNumber)?.EffectiveName
+               ?? $"{playerNumber}P";
+    }
+
     private void RefreshHardwareMetadata()
     {
         try
@@ -241,6 +279,10 @@ public sealed class MergerRunner : IDisposable
         int measuredHz = 250;
         double smoothedLatencyMs = 0.8;
 
+        bool wasHardcoreVoting = false;
+        int lastHardcoreLockedCount = -1;
+        long lastHardcoreUiPushMs = 0;
+
         while (!_stopRequested)
         {
             long cycleStartTicks = sw.ElapsedTicks;
@@ -257,7 +299,6 @@ public sealed class MergerRunner : IDisposable
                 RefreshHardwareMetadata();
             }
 
-            // Copy player config snapshot quickly
             List<PlayerSlotConfig> players;
             MergerConfig cfgCopy;
             lock (_lock)
@@ -269,6 +310,7 @@ public sealed class MergerRunner : IDisposable
             int? virtSlot = _sink.VirtualUserIndex;
             var rawByPlayer = new Dictionary<int, GamepadState>(4);
             var connectedByPlayer = new Dictionary<int, bool>(4);
+            var connectedPlayerNums = new HashSet<int>();
 
             foreach (var p in players)
             {
@@ -282,22 +324,27 @@ public sealed class MergerRunner : IDisposable
                 bool ok = _reader.TryGetState(p.XInputSlot, out var st);
                 connectedByPlayer[p.PlayerNumber] = ok;
                 rawByPlayer[p.PlayerNumber] = ok ? st : GamepadState.Neutral;
+                if (ok) connectedPlayerNums.Add(p.PlayerNumber);
             }
 
             if (_mergingPaused)
             {
                 _sink.Submit(GamepadState.Neutral);
+                if (wasHardcoreVoting)
+                {
+                    wasHardcoreVoting = false;
+                    HardcoreVoteUpdated?.Invoke(null);
+                }
                 PublishSnapshot(players, connectedByPlayer, rawByPlayer,
                     new MergedOutputFrame(GamepadState.Neutral, new OutputProvenance(null, null, null, null, new Dictionary<GamepadButtons, int>())),
-                    _coordinator.ActivePlayerNumber, cfgCopy, smoothedLatencyMs, measuredHz, 0, true, [], (long)nowMs);
+                    _coordinator.ActivePlayerNumber, cfgCopy, smoothedLatencyMs, measuredHz, 0, true, [], null, (long)nowMs);
             }
             else
             {
                 CoordinatorStepResult step;
                 bool overlayEnabled, showKeystrokes, forwardGameRumble;
                 ControlMode mode;
-                int deadzonePct, trigPct;
-                bool antiConsec;
+                string? handoffName = null;
 
                 lock (_lock)
                 {
@@ -305,23 +352,22 @@ public sealed class MergerRunner : IDisposable
                     showKeystrokes = _config.ShowKeystrokeFeed;
                     forwardGameRumble = _config.ForwardGameRumble;
                     mode = _config.Mode;
-                    deadzonePct = _config.StickDeadzonePercent;
-                    trigPct = _config.TriggerThresholdPercent;
-                    antiConsec = _config.AntiConsecutivePass;
 
-                    step = _coordinator.Step(rawByPlayer, elapsedMs);
+                    step = _coordinator.Step(rawByPlayer, elapsedMs, connectedPlayerNums);
+                    if (step.HandoffToPlayerNumber.HasValue)
+                        handoffName = ResolvePlayerNameUnsafe(step.HandoffToPlayerNumber.Value);
                 }
 
                 _sink.Submit(step.OutputFrame.Output);
 
-                // Emit keystroke feed & timeline pulses
+                // Emit keystroke feed & timeline pulses using live custom Nicknames
                 foreach (var p in players)
                 {
                     if (!p.Enabled || !connectedByPlayer[p.PlayerNumber]) continue;
                     var summary = p.XInputSlot is >= 0 and <= 3 ? _cachedSlotSummaries[p.XInputSlot] : null;
                     var style = ControllerDetector.ResolveLabelStyle(ControllerLabelStyle.Auto, summary?.InferredBrand ?? ControllerBrandKind.Unknown);
 
-                    var events = _keystrokeTracker.Sample(p.PlayerNumber, rawByPlayer[p.PlayerNumber], style, (long)nowMs);
+                    var events = _keystrokeTracker.Sample(p.PlayerNumber, rawByPlayer[p.PlayerNumber], style, (long)nowMs, p.EffectiveName);
                     foreach (var ev in events)
                     {
                         _timelineQueue.Enqueue(new TimelinePulseItem(p.PlayerNumber, ev.DisplayKeycap, (long)nowMs));
@@ -332,9 +378,9 @@ public sealed class MergerRunner : IDisposable
                     }
                 }
 
-                if (step.HandoffToPlayerNumber.HasValue)
+                if (step.HandoffToPlayerNumber.HasValue && overlayEnabled)
                 {
-                    BatonHandoffRaised?.Invoke(step.HandoffToPlayerNumber.Value);
+                    BatonHandoffRaised?.Invoke(step.HandoffToPlayerNumber.Value, handoffName ?? $"{step.HandoffToPlayerNumber.Value}P");
                 }
 
                 if (step.BlockedPassToast is not null && overlayEnabled)
@@ -342,12 +388,38 @@ public sealed class MergerRunner : IDisposable
                     ToastRaised?.Invoke(new OverlayToastEvent(step.BlockedPassToast, OverlayToastTone.Warning, 1200));
                 }
 
-                if (step.VotesChanged)
+                if (step.VotesChanged && overlayEnabled)
                 {
                     SpectatorVotesChanged?.Invoke(step.VoteGroups);
                 }
 
-                // Haptic routing (double pulse to new active player, optional game rumble to active player)
+                // Hardcore voting live bar + resolution flash
+                if (step.HardcoreVote is { } hv)
+                {
+                    bool shouldPush = !wasHardcoreVoting ||
+                                      lastHardcoreLockedCount != hv.LockedCount ||
+                                      ((long)nowMs - lastHardcoreUiPushMs) >= 65;
+                    wasHardcoreVoting = true;
+                    if (shouldPush && overlayEnabled)
+                    {
+                        lastHardcoreLockedCount = hv.LockedCount;
+                        lastHardcoreUiPushMs = (long)nowMs;
+                        HardcoreVoteUpdated?.Invoke(hv);
+                    }
+                }
+                else if (wasHardcoreVoting)
+                {
+                    wasHardcoreVoting = false;
+                    lastHardcoreLockedCount = -1;
+                    HardcoreVoteUpdated?.Invoke(null);
+                }
+
+                if (step.HardcoreOutcome is { } outcome && overlayEnabled)
+                {
+                    HardcoreVoteResolved?.Invoke(outcome);
+                }
+
+                // Haptic routing (Double pulse on handoff, 55ms confirm tick on lock-in, keepalive to defeat wireless/driver drop)
                 RumbleState gameRumble;
                 lock (_lock) { gameRumble = _latestGameRumble; }
 
@@ -370,19 +442,17 @@ public sealed class MergerRunner : IDisposable
                         targetRumble = RumbleState.Zero;
                     }
 
-                    ApplyRumbleIfChanged(p.XInputSlot, targetRumble);
+                    ApplyRumbleWithKeepalive(p.XInputSlot, targetRumble, (long)nowMs);
                 }
 
-                // Measure cycle compute latency
                 double workMs = (sw.ElapsedTicks - cycleStartTicks) * 1000.0 / Stopwatch.Frequency;
                 smoothedLatencyMs = smoothedLatencyMs * 0.9 + Math.Max(0.1, workMs) * 0.1;
 
                 PublishSnapshot(players, connectedByPlayer, rawByPlayer, step.OutputFrame,
                     step.ActivePlayerNumber, cfgCopy, smoothedLatencyMs, measuredHz,
-                    step.AntiConsecutiveRemainingMs, step.HasValidInputSinceHandoff, step.VoteGroups, (long)nowMs);
+                    step.AntiConsecutiveRemainingMs, step.HasValidInputSinceHandoff, step.VoteGroups, step.HardcoreVote, (long)nowMs);
             }
 
-            // Sample rate counter
             cyclesInWindow++;
             if (nowMs - rateWindowStartMs >= 1000.0)
             {
@@ -391,7 +461,6 @@ public sealed class MergerRunner : IDisposable
                 rateWindowStartMs = (long)nowMs;
             }
 
-            // Maintain 250Hz (4ms) pacing
             double elapsedCycleMs = (sw.ElapsedTicks - cycleStartTicks) * 1000.0 / Stopwatch.Frequency;
             double remainingMs = targetPeriodMs - elapsedCycleMs;
             if (remainingMs > 2.2)
@@ -415,6 +484,7 @@ public sealed class MergerRunner : IDisposable
         int antiConsecRemMs,
         bool hasValidInput,
         IReadOnlyList<SpectatorVoteGroup> voteGroups,
+        HardcoreVoteSnapshot? hardcoreVote,
         long nowMs)
     {
         while (_timelineQueue.TryDequeue(out var item))
@@ -423,8 +493,14 @@ public sealed class MergerRunner : IDisposable
         _timelineHistory.RemoveAll(t => (nowMs - t.TimestampMs) > 6000);
 
         var playerCards = new List<PlayerTelemetry>(4);
+        string activeName = $"{activePlayer}P";
+
         foreach (var p in players.OrderBy(x => x.PlayerNumber))
         {
+            string effName = p.EffectiveName;
+            if (p.PlayerNumber == activePlayer)
+                activeName = effName;
+
             int slot = p.XInputSlot;
             bool conn = connectedByPlayer.GetValueOrDefault(p.PlayerNumber);
             var sum = (slot is >= 0 and <= 3) ? _cachedSlotSummaries[slot] : null;
@@ -436,7 +512,7 @@ public sealed class MergerRunner : IDisposable
 
             playerCards.Add(new PlayerTelemetry(
                 PlayerNumber: p.PlayerNumber,
-                Nickname: p.Nickname,
+                Nickname: effName,
                 Enabled: p.Enabled,
                 XInputSlot: slot,
                 IsConnected: conn,
@@ -453,7 +529,10 @@ public sealed class MergerRunner : IDisposable
             Players: playerCards,
             VirtualOutput: outputFrame,
             ActivePlayerNumber: activePlayer,
+            ActivePlayerName: activeName,
             Mode: cfg.Mode,
+            VotingMode: cfg.VotingMode,
+            VoteTrigger: cfg.VoteTrigger,
             LatencyMs: Math.Round(latencyMs, 2),
             SampleRateHz: sampleRateHz,
             IsMergingPaused: _mergingPaused,
@@ -461,15 +540,36 @@ public sealed class MergerRunner : IDisposable
             AntiConsecutiveRemainingMs: antiConsecRemMs,
             HasValidInputSinceHandoff: hasValidInput,
             VoteGroups: voteGroups,
+            HardcoreVote: hardcoreVote,
             RecentTimelinePulses: _timelineHistory.ToList());
     }
 
-    private void ApplyRumbleIfChanged(int slot, RumbleState target)
+    private void ApplyRumbleWithKeepalive(int slot, RumbleState target, long nowMs)
     {
         if (slot is < 0 or > 3 || slot == _sink.VirtualUserIndex) return;
-        if (_lastSentRumble[slot] == target) return;
-        _lastSentRumble[slot] = target;
-        _reader.SetRumble(slot, target);
+
+        if (_lastSentRumble[slot] != target)
+        {
+            _lastSentRumble[slot] = target;
+            _lastRumbleWriteMs[slot] = nowMs;
+            _zeroConfirmRemaining[slot] = target == RumbleState.Zero ? 1 : 0;
+            _reader.SetRumble(slot, target);
+            return;
+        }
+
+        if (target != RumbleState.Zero && (nowMs - _lastRumbleWriteMs[slot]) >= 20)
+        {
+            _lastRumbleWriteMs[slot] = nowMs;
+            _reader.SetRumble(slot, target);
+            return;
+        }
+
+        if (target == RumbleState.Zero && _zeroConfirmRemaining[slot] > 0 && (nowMs - _lastRumbleWriteMs[slot]) >= 20)
+        {
+            _zeroConfirmRemaining[slot]--;
+            _lastRumbleWriteMs[slot] = nowMs;
+            _reader.SetRumble(slot, RumbleState.Zero);
+        }
     }
 
     private void StopAllPhysicalRumble()
@@ -479,6 +579,7 @@ public sealed class MergerRunner : IDisposable
         {
             if (i == virt) continue;
             _lastSentRumble[i] = RumbleState.Zero;
+            _zeroConfirmRemaining[i] = 0;
             _reader.SetRumble(i, RumbleState.Zero);
         }
     }

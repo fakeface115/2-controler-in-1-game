@@ -224,15 +224,15 @@
             <!-- RIGHT COLUMN (55%): 虚拟输出监视器 & 热座控制面板 -->
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="1.35*" />
-                    <RowDefinition Height="10" />
+                    <RowDefinition Height="*" MinHeight="225" />
+                    <RowDefinition Height="8" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="10" />
-                    <RowDefinition Height="112" />
+                    <RowDefinition Height="8" />
+                    <RowDefinition Height="96" />
                 </Grid.RowDefinitions>
 
                 <!-- TOP: Virtual Gamepad Output Monitor -->
-                <Border Grid.Row="0" Style="{StaticResource SwissCard}">
+                <Border Grid.Row="0" Style="{StaticResource SwissCard}" Padding="12,9">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -245,13 +245,13 @@
                             <TextBlock x:Name="TxtVirtualSlotTag" HorizontalAlignment="Right" Text="系统输出槽位: 0" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="#64748B" />
                         </Grid>
 
-                        <controls:WireframeControllerControl x:Name="VirtualOutputMonitor" Grid.Row="1" Margin="0,4" />
+                        <controls:WireframeControllerControl x:Name="VirtualOutputMonitor" Grid.Row="1" Margin="0,2" />
 
-                        <Border Grid.Row="2" Background="#FAF9F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                        <Border Grid.Row="2" Background="#FAF9F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="9,5">
                             <TextBlock x:Name="TxtDigitalReadout"
                                        Text="LS: (0, 0)  |  RS: (0, 0)  |  LT: 0%  RT: 0%  |  按键: 无"
                                        FontFamily="{StaticResource MonoFont}"
-                                       FontSize="11.5"
+                                       FontSize="11"
                                        Foreground="#18181B"
                                        TextTrimming="CharacterEllipsis" />
                         </Border>
@@ -259,15 +259,15 @@
                 </Border>
 
                 <!-- MIDDLE: Hotseat & Mode Controls -->
-                <Border Grid.Row="2" Style="{StaticResource SwissCard}">
+                <Border Grid.Row="2" Style="{StaticResource SwissCard}" Padding="12,10">
                     <StackPanel>
-                        <Grid Margin="0,0,0,8">
-                            <TextBlock Text="热座模式与交接控制" FontSize="13" FontWeight="Bold" Foreground="#18181B" VerticalAlignment="Center" />
+                        <Grid Margin="0,0,0,7">
+                            <TextBlock Text="热座模式与投票控制" FontSize="13" FontWeight="Bold" Foreground="#18181B" VerticalAlignment="Center" />
                             <TextBlock x:Name="TxtAntiConsecStatus" HorizontalAlignment="Right" Text="当前控场: 1P" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" />
                         </Grid>
 
-                        <!-- 4 Segmented Modes -->
-                        <Border Background="#F3F4F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,0,0,10">
+                        <!-- 4 Segmented Control Modes -->
+                        <Border Background="#F3F4F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,0,0,8">
                             <UniformGrid Rows="1" Columns="4">
                                 <RadioButton x:Name="RadModeStory" Style="{StaticResource SegmentedModeRadio}" Content="剧情热座" IsChecked="True" Checked="ModeRadio_Checked" />
                                 <RadioButton x:Name="RadModeQte" Style="{StaticResource SegmentedModeRadio}" Content="QTE 救场" Checked="ModeRadio_Checked" />
@@ -276,15 +276,86 @@
                             </UniformGrid>
                         </Border>
 
-                        <!-- Baton Pass Row -->
-                        <Grid Margin="0,0,0,10">
+                        <!-- Explicit Story Voting Mode Bar -->
+                        <Border x:Name="BdVotingControls" Background="#FAF9F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="7" Padding="9,7" Margin="0,0,0,8">
+                            <StackPanel>
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="剧情投票" FontSize="11.5" FontWeight="Bold" Foreground="#18181B" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <Border Background="#F3F4F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="2" Width="222">
+                                            <UniformGrid Rows="1" Columns="3">
+                                                <RadioButton x:Name="RadVoteHardcore" Style="{StaticResource SegmentedModeRadio}" Padding="6,3" FontSize="11" Content="硬核锁票" IsChecked="True" Checked="VotingMode_Changed" />
+                                                <RadioButton x:Name="RadVoteSoft" Style="{StaticResource SegmentedModeRadio}" Padding="6,3" FontSize="11" Content="建议气泡" Checked="VotingMode_Changed" />
+                                                <RadioButton x:Name="RadVoteOff" Style="{StaticResource SegmentedModeRadio}" Padding="6,3" FontSize="11" Content="关闭" Checked="VotingMode_Changed" />
+                                            </UniformGrid>
+                                        </Border>
+                                        <TextBlock x:Name="TxtVoteTriggerHint"
+                                                   Text="按 View+Start 开投"
+                                                   FontFamily="{StaticResource MonoFont}"
+                                                   FontSize="10.5"
+                                                   Foreground="#64748B"
+                                                   VerticalAlignment="Center"
+                                                   Margin="10,0,0,0" />
+                                    </StackPanel>
+
+                                    <Button x:Name="BtnStartHardcoreVote"
+                                            HorizontalAlignment="Right"
+                                            Style="{StaticResource SwissButton}"
+                                            Padding="10,4"
+                                            FontSize="11"
+                                            FontWeight="SemiBold"
+                                            Content="发起投票"
+                                            Click="BtnStartHardcoreVote_Click" />
+                                </Grid>
+
+                                <!-- Hardcore Lock-In Sub-Settings -->
+                                <Grid x:Name="PanelHardcoreOptions" Margin="0,7,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="触发" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                        <ComboBox x:Name="CmbVoteTrigger" Width="118" FontSize="11" Padding="5,2" SelectionChanged="VoteOptions_Changed" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <Grid>
+                                            <TextBlock Text="投票限时" FontSize="10.5" Foreground="#64748B" />
+                                            <TextBlock x:Name="TxtVoteDurationSec" HorizontalAlignment="Right" Text="3.0s" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="#18181B" />
+                                        </Grid>
+                                        <Slider x:Name="SliderVoteDuration" Minimum="2.0" Maximum="5.0" Value="3.0" TickFrequency="0.5" IsSnapToTickEnabled="True" ValueChanged="VoteOptions_Changed" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="平票" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                        <ComboBox x:Name="CmbTieBreaker" Width="96" FontSize="11" Padding="5,2" SelectionChanged="VoteOptions_Changed" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <CheckBox x:Name="ChkAllowDPadVote" Style="{StaticResource SwissSwitch}" IsChecked="False" Content="含方向键" Margin="0,0,8,0" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
+                                        <CheckBox x:Name="ChkVoteLockHaptic" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="锁票震动" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Baton Pass & Haptic Row -->
+                        <Grid Margin="0,0,0,7">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Background="#FAF9F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="5" Padding="8,4" Margin="0,0,8,0">
-                                    <TextBlock Text="交棒: LB + RB" FontFamily="{StaticResource MonoFont}" FontSize="11.5" FontWeight="SemiBold" Foreground="#18181B" />
+                                <Border Background="#FAF9F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="5" Padding="7,3" Margin="0,0,6,0">
+                                    <TextBlock Text="交棒: LB + RB" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold" Foreground="#18181B" />
                                 </Border>
-                                <Button Style="{StaticResource SwissButton}" Content="手动交棒" Margin="0,0,12,0" Click="BtnManualBatonPass_Click" />
-                                <CheckBox x:Name="ChkAntiConsec" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="防连丢保护 (3s)" Margin="0,0,12,0" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
-                                <CheckBox x:Name="ChkHapticHandoff" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="接棒震动" Margin="0,0,12,0" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
+                                <Button Style="{StaticResource SwissButton}" Padding="8,4" FontSize="11" Content="手动交棒" Margin="0,0,6,0" Click="BtnManualBatonPass_Click" />
+                                <Button Style="{StaticResource SwissButton}" Padding="8,4" FontSize="11" Content="测试震动" Margin="0,0,10,0" Click="BtnTestHaptics_Click" />
+                                <CheckBox x:Name="ChkAntiConsec" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="防连丢(3s)" Margin="0,0,10,0" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
+                                <CheckBox x:Name="ChkHapticHandoff" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="接棒震动" Margin="0,0,10,0" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
                                 <CheckBox x:Name="ChkKeystrokeFeed" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="按键流水" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
                             </StackPanel>
                         </Grid>
@@ -296,43 +367,43 @@
                                 <ColumnDefinition Width="12" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="140" />
                             </Grid.ColumnDefinitions>
 
                             <StackPanel Grid.Column="0">
                                 <Grid>
-                                    <TextBlock Text="摇杆死区" FontSize="11.5" Foreground="#64748B" />
-                                    <TextBlock x:Name="TxtDeadzonePct" HorizontalAlignment="Right" Text="12%" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="#18181B" />
+                                    <TextBlock Text="摇杆死区" FontSize="11" Foreground="#64748B" />
+                                    <TextBlock x:Name="TxtDeadzonePct" HorizontalAlignment="Right" Text="12%" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#18181B" />
                                 </Grid>
                                 <Slider x:Name="SliderDeadzone" Minimum="0" Maximum="35" Value="12" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="SettingsControl_Changed" />
                             </StackPanel>
 
                             <StackPanel Grid.Column="2">
                                 <Grid>
-                                    <TextBlock Text="扳机阈值" FontSize="11.5" Foreground="#64748B" />
-                                    <TextBlock x:Name="TxtTriggerPct" HorizontalAlignment="Right" Text="10%" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="#18181B" />
+                                    <TextBlock Text="扳机阈值" FontSize="11" Foreground="#64748B" />
+                                    <TextBlock x:Name="TxtTriggerPct" HorizontalAlignment="Right" Text="10%" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#18181B" />
                                 </Grid>
                                 <Slider x:Name="SliderTrigger" Minimum="0" Maximum="50" Value="10" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="SettingsControl_Changed" />
                             </StackPanel>
 
                             <StackPanel Grid.Column="4">
-                                <TextBlock Text="悬浮窗角落" FontSize="11.5" Foreground="#64748B" Margin="0,0,0,2" />
-                                <ComboBox x:Name="CmbAnchor" FontSize="11.5" Padding="6,3" SelectionChanged="OverlayAnchor_Changed" />
+                                <TextBlock Text="悬浮窗角落" FontSize="11" Foreground="#64748B" Margin="0,0,0,2" />
+                                <ComboBox x:Name="CmbAnchor" FontSize="11" Padding="6,2" SelectionChanged="OverlayAnchor_Changed" />
                             </StackPanel>
                         </Grid>
                     </StackPanel>
                 </Border>
 
                 <!-- BOTTOM: Real-Time Input Stream Timeline -->
-                <Border Grid.Row="4" Style="{StaticResource SwissCard}" Padding="12,9">
+                <Border Grid.Row="4" Style="{StaticResource SwissCard}" Padding="12,8">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Margin="0,0,0,6">
-                            <TextBlock Text="实时输入时间流 (Input Stream Timeline · 近 5 秒)" FontSize="12" FontWeight="Bold" Foreground="#18181B" />
-                            <TextBlock x:Name="TxtSpectatorVotesBar" HorizontalAlignment="Right" Text="观众投票: 无" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#64748B" />
+                        <Grid Grid.Row="0" Margin="0,0,0,5">
+                            <TextBlock Text="实时输入时间流 (近 5 秒)" FontSize="12" FontWeight="Bold" Foreground="#18181B" />
+                            <TextBlock x:Name="TxtSpectatorVotesBar" HorizontalAlignment="Right" Text="投票: 就绪" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#64748B" />
                         </Grid>
 
                         <Border Grid.Row="1" Background="#FAF9F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" ClipToBounds="True">

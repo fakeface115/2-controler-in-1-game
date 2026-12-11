@@ -20,6 +20,7 @@ public partial class OverlayWindow : Window
     private const int WsExNoActivate = 0x08000000;
     private const int GwlExStyle = -20;
     private const double EdgeMargin = 24.0;
+    private const double ProgressBarWidth = 250.0;
 
     [DllImport("user32.dll")]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
@@ -32,6 +33,7 @@ public partial class OverlayWindow : Window
         public long Id { get; init; }
         public Border Root { get; init; } = null!;
         public TranslateTransform Transform { get; init; } = null!;
+        public TextBlock PlayerLabelText { get; init; } = null!;
         public TextBlock KeycapText { get; init; } = null!;
         public TextBlock CounterText { get; init; } = null!;
         public bool IsFadingOut { get; set; }
@@ -115,6 +117,7 @@ public partial class OverlayWindow : Window
         FeedStack.HorizontalAlignment = h;
         ToastPill.HorizontalAlignment = h;
         VoteBubblesPill.HorizontalAlignment = h;
+        HardcoreVotePill.HorizontalAlignment = h;
     }
 
     public void TogglePositionUnlockMode()
@@ -146,6 +149,7 @@ public partial class OverlayWindow : Window
 
         if (res.IsUpdate && _visualMap.TryGetValue(res.Item.Id, out var existing))
         {
+            existing.PlayerLabelText.Text = TrimLabel(res.Item.PlayerLabel, 10);
             existing.KeycapText.Text = res.Item.KeycapText;
             existing.CounterText.Text = $"×{res.Item.RepeatCount}";
             existing.CounterText.Visibility = res.Item.RepeatCount > 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -163,13 +167,14 @@ public partial class OverlayWindow : Window
         EnsurePruneTimerRunning();
     }
 
-    // Event Type 2: Baton Handoff Toast ("控制权 → 2P" in 2P's Morandi color for 1.5s)
-    public void ShowBatonHandoffToast(int newActivePlayerNumber)
+    // Event Type 2: Baton Handoff Toast ("控制权 → 小明" in player's Morandi color for 1.5s)
+    public void ShowBatonHandoffToast(int newActivePlayerNumber, string? playerName = null)
     {
+        string display = string.IsNullOrWhiteSpace(playerName) ? $"{newActivePlayerNumber}P" : TrimLabel(playerName, 12);
         var color = GetMorandiPlayerColor(newActivePlayerNumber);
         ToastDot.Fill = new SolidColorBrush(color);
         ToastDot.Visibility = Visibility.Visible;
-        TxtToast.Text = $"控制权 → {newActivePlayerNumber}P";
+        TxtToast.Text = $"控制权 → {display}";
         TxtToast.Foreground = new SolidColorBrush(color);
 
         ToastPill.Background = new SolidColorBrush(Color.FromArgb(0xC7, 0x18, 0x18, 0x1B));
@@ -186,6 +191,7 @@ public partial class OverlayWindow : Window
         {
             OverlayToastTone.Success => new SolidColorBrush(Color.FromRgb(0x6E, 0xE7, 0xB7)),
             OverlayToastTone.Warning => new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+            OverlayToastTone.Info => new SolidColorBrush(Color.FromRgb(0x93, 0xC5, 0xFD)),
             _ => new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF5))
         };
 
@@ -195,19 +201,55 @@ public partial class OverlayWindow : Window
         ShowToastVisualFor(toast.DurationMs);
     }
 
-    private void ShowToastVisualFor(int durationMs)
+    // Hardcore Voting Live Countdown & Lock-In Bubbles
+    public void UpdateHardcoreVote(HardcoreVoteSnapshot? snapshot)
     {
-        ToastPill.BeginAnimation(OpacityProperty, null);
-        ToastPill.Opacity = 0;
-        ToastPill.Visibility = Visibility.Visible;
-        ToastPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)));
+        if (snapshot is null || !snapshot.IsVoting)
+        {
+            HardcoreVotePill.Visibility = Visibility.Collapsed;
+            return;
+        }
 
-        _toastActive = true;
-        _toastExpiresAtMs = _clock.ElapsedMilliseconds + durationMs;
-        EnsurePruneTimerRunning();
+        double remSec = Math.Max(0, snapshot.RemainingMs) / 1000.0;
+        double ratio = snapshot.TotalMs > 0 ? Math.Clamp((double)snapshot.RemainingMs / snapshot.TotalMs, 0.0, 1.0) : 0.0;
+
+        TxtHardcoreTimer.Text = $"投票中 {remSec:0.0}s";
+        TxtHardcoreLockedCount.Text = $"{snapshot.LockedCount}/{snapshot.ExpectedVotersCount} 已锁";
+        HardcoreProgressFill.Width = ProgressBarWidth * ratio;
+
+        RenderVoteGroupsInto(HardcoreGroupsWrap, snapshot.LockedGroups, showLockGlyph: true);
+        TxtHardcorePrompt.Visibility = snapshot.LockedGroups.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        HardcoreGroupsWrap.Visibility = snapshot.LockedGroups.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        HardcoreVotePill.Visibility = Visibility.Visible;
     }
 
-    // Event Type 3: Spectator Voting Bubbles ([A] 2P 4P | [B] 3P)
+    public void ShowHardcoreVoteOutcome(HardcoreVoteOutcome outcome)
+    {
+        HardcoreVotePill.Visibility = Visibility.Collapsed;
+
+        if (outcome.Cancelled)
+        {
+            ShowToast(new OverlayToastEvent("投票已取消", OverlayToastTone.Neutral, 1200));
+            return;
+        }
+
+        if (outcome.ZeroVotes)
+        {
+            ShowToast(new OverlayToastEvent("无人投票 · 恢复控制", OverlayToastTone.Neutral, 1500));
+            return;
+        }
+
+        if (outcome.WasTieBreaker)
+        {
+            ShowToast(new OverlayToastEvent($"平票随机 → [{outcome.WinningLabel}]", OverlayToastTone.Warning, 1500));
+            return;
+        }
+
+        ShowToast(new OverlayToastEvent($"投票结果 → [{outcome.WinningLabel}]", OverlayToastTone.Success, 1500));
+    }
+
+    // Soft Voting: Spectator Voting Bubbles ([A] 小明 小红 | [B] 3P)
     public void UpdateSpectatorVotes(IReadOnlyList<SpectatorVoteGroup> groups)
     {
         VoteGroupsWrap.Children.Clear();
@@ -218,12 +260,25 @@ public partial class OverlayWindow : Window
             return;
         }
 
+        RenderVoteGroupsInto(VoteGroupsWrap, groups, showLockGlyph: false);
+
+        VoteBubblesPill.BeginAnimation(OpacityProperty, null);
+        VoteBubblesPill.Opacity = 1.0;
+        VoteBubblesPill.Visibility = Visibility.Visible;
+        _votesActive = true;
+        _voteExpiresAtMs = _clock.ElapsedMilliseconds + 5000;
+        EnsurePruneTimerRunning();
+    }
+
+    private static void RenderVoteGroupsInto(WrapPanel targetWrap, IReadOnlyList<SpectatorVoteGroup> groups, bool showLockGlyph)
+    {
+        targetWrap.Children.Clear();
         for (int i = 0; i < groups.Count; i++)
         {
             var g = groups[i];
             if (i > 0)
             {
-                VoteGroupsWrap.Children.Add(new TextBlock
+                targetWrap.Children.Add(new TextBlock
                 {
                     Text = " | ",
                     Foreground = new SolidColorBrush(Color.FromRgb(0x71, 0x71, 0x7A)),
@@ -248,28 +303,38 @@ public partial class OverlayWindow : Window
                     FontWeight = FontWeights.Bold
                 }
             };
-            VoteGroupsWrap.Children.Add(keycap);
+            targetWrap.Children.Add(keycap);
 
-            foreach (int p in g.PlayerNumbers)
+            for (int j = 0; j < g.PlayerNumbers.Count; j++)
             {
-                VoteGroupsWrap.Children.Add(new TextBlock
+                int p = g.PlayerNumbers[j];
+                string name = (g.PlayerNames is not null && j < g.PlayerNames.Count && !string.IsNullOrWhiteSpace(g.PlayerNames[j]))
+                    ? TrimLabel(g.PlayerNames[j], 8)
+                    : $"{p}P";
+
+                targetWrap.Children.Add(new TextBlock
                 {
-                    Text = $"{p}P",
+                    Text = showLockGlyph ? $"{name}🔒" : name,
                     Foreground = new SolidColorBrush(GetMorandiPlayerColor(p)),
-                    FontFamily = new FontFamily("Consolas, Cascadia Mono"),
+                    FontFamily = new FontFamily("Consolas, Cascadia Mono, Microsoft YaHei UI"),
                     FontSize = 12,
                     FontWeight = FontWeights.Bold,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 4, 0)
+                    Margin = new Thickness(0, 0, 5, 0)
                 });
             }
         }
+    }
 
-        VoteBubblesPill.BeginAnimation(OpacityProperty, null);
-        VoteBubblesPill.Opacity = 1.0;
-        VoteBubblesPill.Visibility = Visibility.Visible;
-        _votesActive = true;
-        _voteExpiresAtMs = _clock.ElapsedMilliseconds + 5000;
+    private void ShowToastVisualFor(int durationMs)
+    {
+        ToastPill.BeginAnimation(OpacityProperty, null);
+        ToastPill.Opacity = 0;
+        ToastPill.Visibility = Visibility.Visible;
+        ToastPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)));
+
+        _toastActive = true;
+        _toastExpiresAtMs = _clock.ElapsedMilliseconds + durationMs;
         EnsurePruneTimerRunning();
     }
 
@@ -322,7 +387,7 @@ public partial class OverlayWindow : Window
 
         var playerTxt = new TextBlock
         {
-            Text = item.PlayerLabel,
+            Text = TrimLabel(item.PlayerLabel, 10),
             Foreground = playerBrush,
             FontFamily = new FontFamily("Consolas, Cascadia Mono, Microsoft YaHei UI"),
             FontSize = 12.5,
@@ -395,9 +460,16 @@ public partial class OverlayWindow : Window
             Id = item.Id,
             Root = root,
             Transform = transform,
+            PlayerLabelText = playerTxt,
             KeycapText = keycapTxt,
             CounterText = counterTxt
         };
+    }
+
+    private static string TrimLabel(string text, int maxLen)
+    {
+        string trimmed = text.Trim();
+        return trimmed.Length > maxLen ? trimmed[..maxLen] : trimmed;
     }
 
     private static void AnimateBadgeIn(BadgeVisualEntry entry)

@@ -10,17 +10,48 @@ public enum ControlMode
     FreeMerge = 3
 }
 
+public enum VotingMode
+{
+    Disabled = 0,
+    SoftSuggestion = 1,
+    HardcoreLockIn = 2
+}
+
+public enum VoteTriggerKind
+{
+    ViewPlusStart = 0,
+    ViewHold = 1,
+    ViewSingle = 2
+}
+
+public enum VoteTieBreakerRule
+{
+    Random = 0,
+    ActivePlayerWins = 1
+}
+
 public sealed class PlayerSlotConfig
 {
     public int PlayerNumber { get; set; } // 1..4
     public string Nickname { get; set; } = "玩家";
     public bool Enabled { get; set; }
     public int XInputSlot { get; set; } = -1;
+
+    public string EffectiveName => string.IsNullOrWhiteSpace(Nickname) ? $"{PlayerNumber}P" : Nickname.Trim();
 }
 
 public sealed class MergerConfig
 {
     public ControlMode Mode { get; set; } = ControlMode.StoryHotseat;
+    public VotingMode VotingMode { get; set; } = VotingMode.HardcoreLockIn;
+    public VoteTriggerKind VoteTrigger { get; set; } = VoteTriggerKind.ViewPlusStart;
+    public int HardcoreVoteDurationMs { get; set; } = 3000;
+    public int VoteStartGraceMs { get; set; } = 120;
+    public int VoteExecutePulseMs { get; set; } = 120;
+    public VoteTieBreakerRule TieBreakerRule { get; set; } = VoteTieBreakerRule.Random;
+    public bool AllowDPadVote { get; set; } = false;
+    public bool VoteLockHaptic { get; set; } = true;
+
     public bool AntiConsecutivePass { get; set; } = true;
     public int BatonCooldownMs { get; set; } = 3000;
     public bool HapticHandoff { get; set; } = true;
@@ -73,7 +104,23 @@ public sealed record MergedOutputFrame(
 
 public sealed record SpectatorVoteGroup(
     string ButtonLabel,
-    IReadOnlyList<int> PlayerNumbers);
+    IReadOnlyList<int> PlayerNumbers,
+    IReadOnlyList<string>? PlayerNames = null);
+
+public sealed record HardcoreVoteSnapshot(
+    bool IsVoting,
+    int RemainingMs,
+    int TotalMs,
+    IReadOnlyList<SpectatorVoteGroup> LockedGroups,
+    int LockedCount,
+    int ExpectedVotersCount);
+
+public sealed record HardcoreVoteOutcome(
+    GamepadButtons? WinningButton,
+    string? WinningLabel,
+    bool WasTieBreaker,
+    bool ZeroVotes,
+    bool Cancelled);
 
 public sealed record TimelinePulseItem(
     int PlayerNumber,

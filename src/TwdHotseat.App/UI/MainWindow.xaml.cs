@@ -47,7 +47,8 @@ public partial class MainWindow : Window
         _enableSwitches = [ChkEnable1, ChkEnable2, ChkEnable3, ChkEnable4];
         _nickBoxes = [TxtNick1, TxtNick2, TxtNick3, TxtNick4];
 
-        InitializeAnchorCombo();
+        InitializeCombos();
+        UpdateVotingControlsVisualState();
 
         var reader = new XInputControllerReader();
         var sink = new ViGEmOutputSink();
@@ -55,8 +56,10 @@ public partial class MainWindow : Window
 
         // Decoupled overlay events (direct from 250Hz runner -> OverlayWindow)
         _runner.KeystrokeRaised += ev => _overlay.Dispatcher.BeginInvoke(() => _overlay.PushKeystroke(ev));
-        _runner.BatonHandoffRaised += p => _overlay.Dispatcher.BeginInvoke(() => _overlay.ShowBatonHandoffToast(p));
+        _runner.BatonHandoffRaised += (p, name) => _overlay.Dispatcher.BeginInvoke(() => _overlay.ShowBatonHandoffToast(p, name));
         _runner.SpectatorVotesChanged += groups => _overlay.Dispatcher.BeginInvoke(() => _overlay.UpdateSpectatorVotes(groups));
+        _runner.HardcoreVoteUpdated += hv => _overlay.Dispatcher.BeginInvoke(() => _overlay.UpdateHardcoreVote(hv));
+        _runner.HardcoreVoteResolved += outcome => _overlay.Dispatcher.BeginInvoke(() => _overlay.ShowHardcoreVoteOutcome(outcome));
         _runner.ToastRaised += toast => _overlay.Dispatcher.BeginInvoke(() => _overlay.ShowToast(toast));
         _runner.OverlayUnlockToggleRequested += () => _overlay.Dispatcher.BeginInvoke(() =>
         {
@@ -107,16 +110,60 @@ public partial class MainWindow : Window
         };
     }
 
-    private void InitializeAnchorCombo()
+    private void InitializeCombos()
     {
         _suppressUiEvents = true;
+
         CmbAnchor.Items.Add("右下角 (默认)");
         CmbAnchor.Items.Add("左下角");
         CmbAnchor.Items.Add("右上角");
         CmbAnchor.Items.Add("左上角");
         CmbAnchor.Items.Add("自定义拖拽");
         CmbAnchor.SelectedIndex = 0;
+
+        CmbVoteTrigger.Items.Add("View+Start (防误触)");
+        CmbVoteTrigger.Items.Add("长按 View (0.25s)");
+        CmbVoteTrigger.Items.Add("单按 View");
+        CmbVoteTrigger.SelectedIndex = 0;
+
+        CmbTieBreaker.Items.Add("平票随机");
+        CmbTieBreaker.Items.Add("控场优先");
+        CmbTieBreaker.SelectedIndex = 0;
+
         _suppressUiEvents = false;
+    }
+
+    private void UpdateVotingControlsVisualState()
+    {
+        if (BdVotingControls is null || PanelHardcoreOptions is null || TxtVoteTriggerHint is null || BtnStartHardcoreVote is null)
+            return;
+
+        bool isStory = _config.Mode == ControlMode.StoryHotseat;
+        BdVotingControls.IsEnabled = isStory;
+        BdVotingControls.Opacity = isStory ? 1.0 : 0.52;
+
+        bool isHardcore = isStory && _config.VotingMode == VotingMode.HardcoreLockIn;
+        PanelHardcoreOptions.IsEnabled = isHardcore;
+        PanelHardcoreOptions.Opacity = isHardcore ? 1.0 : 0.45;
+        BtnStartHardcoreVote.IsEnabled = isHardcore;
+
+        if (!isStory)
+        {
+            TxtVoteTriggerHint.Text = "仅【剧情热座】可用";
+            return;
+        }
+
+        TxtVoteTriggerHint.Text = _config.VotingMode switch
+        {
+            VotingMode.HardcoreLockIn => _config.VoteTrigger switch
+            {
+                VoteTriggerKind.ViewPlusStart => "按 View+Start 开投",
+                VoteTriggerKind.ViewHold => "长按 View 0.25s 开投",
+                _ => "单按 View 开投"
+            },
+            VotingMode.SoftSuggestion => "观众按 A/B/X/Y 发送气泡",
+            _ => "投票功能已关闭"
+        };
     }
 
     private void OnUiRenderTick(object? sender, EventArgs e)
@@ -149,11 +196,13 @@ public partial class MainWindow : Window
             TxtVirtualStatus.Text = "预览模式 · 请先安装 ViGEmBus 驱动";
         }
 
-        // 4 Physical Controller Cards
+        // 4 Physical Controller Cards + nickname lookup
         int activeCount = 0;
+        var playerNames = new Dictionary<int, string>(4);
         for (int i = 0; i < 4 && i < snap.Players.Count; i++)
         {
             var p = snap.Players[i];
+            playerNames[p.PlayerNumber] = p.Nickname;
             if (p.Enabled && p.IsConnected) activeCount++;
 
             _wireControls[i].SetLabelStyle(p.LabelStyle);
@@ -174,8 +223,8 @@ public partial class MainWindow : Window
         }
         TxtPhysicalCountSummary.Text = $"已连接 {activeCount} 只 · 250Hz";
 
-        // Virtual Output Monitor + Provenance Tags
-        VirtualOutputMonitor.UpdateVirtualMergedState(snap.VirtualOutput);
+        // Virtual Output Monitor + Nickname-aware Provenance Tags
+        VirtualOutputMonitor.UpdateVirtualMergedState(snap.VirtualOutput, playerNames);
 
         var outState = snap.VirtualOutput.Output;
         int ltPct = (int)Math.Round(outState.LeftTrigger / 255.0 * 100.0);
@@ -185,15 +234,40 @@ public partial class MainWindow : Window
                                  $"RS: ({outState.RightThumbX / 328},{outState.RightThumbY / 328})  |  " +
                                  $"LT:{ltPct}% RT:{rtPct}%  |  按键: {btnStr}";
 
-        // Baton & Vote status
+        // Baton & Voting status (using live Nickname)
         string lockHint = snap.AntiConsecutivePass && (snap.AntiConsecutiveRemainingMs > 0 || !snap.HasValidInputSinceHandoff)
             ? $" · 防连丢锁定 ({snap.AntiConsecutiveRemainingMs / 1000.0:0.0}s)"
             : " · 可交棒";
-        TxtAntiConsecStatus.Text = $"当前控场: {snap.ActivePlayerNumber}P{lockHint}";
+        TxtAntiConsecStatus.Text = $"当前控场: {snap.ActivePlayerName}{lockHint}";
 
-        TxtSpectatorVotesBar.Text = snap.VoteGroups.Count == 0
-            ? "观众投票: 无"
-            : "投票: " + string.Join(" | ", snap.VoteGroups.Select(g => $"[{g.ButtonLabel}] {string.Join(" ", g.PlayerNumbers.Select(n => $"{n}P"))}"));
+        if (snap.HardcoreVote is { IsVoting: true } hv)
+        {
+            BtnStartHardcoreVote.Content = $"取消投票 ({hv.RemainingMs / 1000.0:0.0}s)";
+            string groupsTxt = hv.LockedGroups.Count == 0
+                ? "等待按 A/B/X/Y 锁票"
+                : string.Join(" | ", hv.LockedGroups.Select(g => $"[{g.ButtonLabel}] {string.Join(" ", (g.PlayerNames ?? []).Select(n => $"{n}🔒"))}"));
+            TxtSpectatorVotesBar.Text = $"硬核投票 {hv.RemainingMs / 1000.0:0.0}s · {groupsTxt}";
+        }
+        else
+        {
+            BtnStartHardcoreVote.Content = "发起投票";
+            if (snap.VoteGroups.Count > 0)
+            {
+                TxtSpectatorVotesBar.Text = "建议投票: " + string.Join(" | ", snap.VoteGroups.Select(g =>
+                {
+                    var names = g.PlayerNames ?? g.PlayerNumbers.Select(n => $"{n}P").ToList();
+                    return $"[{g.ButtonLabel}] {string.Join(" ", names)}";
+                }));
+            }
+            else if (snap.Mode == ControlMode.StoryHotseat && snap.VotingMode == VotingMode.HardcoreLockIn)
+            {
+                TxtSpectatorVotesBar.Text = "硬核锁票就绪";
+            }
+            else
+            {
+                TxtSpectatorVotesBar.Text = "观众投票: 无";
+            }
+        }
 
         // Timeline rendering (4 horizontal tracks over last 5000ms)
         RenderTimeline(snap.RecentTimelinePulses);
@@ -224,10 +298,10 @@ public partial class MainWindow : Window
             var item = visible[i];
             double ratio = Math.Clamp((item.TimestampMs - windowStart) / 5000.0, 0.0, 1.0);
             double x = ratio * (w - 8);
-            double y = (item.PlayerNumber - 1) * trackHeight + 3;
+            double y = (item.PlayerNumber - 1) * trackHeight + 2;
 
             rect.Fill = WireframeControllerControl.GetMorandiBrush(item.PlayerNumber);
-            rect.Height = Math.Max(6, trackHeight - 6);
+            rect.Height = Math.Max(5, trackHeight - 4);
             rect.ToolTip = $"{item.PlayerNumber}P · {item.Label}";
             Canvas.SetLeft(rect, x);
             Canvas.SetTop(rect, y);
@@ -254,7 +328,52 @@ public partial class MainWindow : Window
                      : RadModeFree.IsChecked == true ? ControlMode.FreeMerge
                      : ControlMode.StoryHotseat;
 
+        if (_config.Mode != ControlMode.StoryHotseat)
+        {
+            _overlay.UpdateSpectatorVotes([]);
+            _overlay.UpdateHardcoreVote(null);
+        }
+
+        UpdateVotingControlsVisualState();
         _runner.UpdateConfig(_config);
+    }
+
+    private void VotingMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || _runner is null) return;
+
+        _config.VotingMode = RadVoteHardcore.IsChecked == true ? VotingMode.HardcoreLockIn
+                           : RadVoteSoft.IsChecked == true ? VotingMode.SoftSuggestion
+                           : VotingMode.Disabled;
+
+        _overlay.UpdateSpectatorVotes([]);
+        _overlay.UpdateHardcoreVote(null);
+        UpdateVotingControlsVisualState();
+        _runner.UpdateConfig(_config);
+    }
+
+    private void VoteOptions_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || _runner is null) return;
+
+        if (CmbVoteTrigger.SelectedIndex >= 0)
+            _config.VoteTrigger = (VoteTriggerKind)CmbVoteTrigger.SelectedIndex;
+
+        if (CmbTieBreaker.SelectedIndex >= 0)
+            _config.TieBreakerRule = (VoteTieBreakerRule)CmbTieBreaker.SelectedIndex;
+
+        _config.HardcoreVoteDurationMs = (int)Math.Round(SliderVoteDuration.Value * 1000.0);
+        TxtVoteDurationSec.Text = $"{SliderVoteDuration.Value:0.0}s";
+        _config.AllowDPadVote = ChkAllowDPadVote.IsChecked == true;
+        _config.VoteLockHaptic = ChkVoteLockHaptic.IsChecked == true;
+
+        UpdateVotingControlsVisualState();
+        _runner.UpdateConfig(_config);
+    }
+
+    private void BtnStartHardcoreVote_Click(object sender, RoutedEventArgs e)
+    {
+        _runner.TriggerHardcoreVote();
     }
 
     private void PlayerConfig_Changed(object sender, RoutedEventArgs e)
@@ -292,6 +411,11 @@ public partial class MainWindow : Window
     private void BtnManualBatonPass_Click(object sender, RoutedEventArgs e)
     {
         _runner.TriggerManualBatonPass();
+    }
+
+    private void BtnTestHaptics_Click(object sender, RoutedEventArgs e)
+    {
+        _runner.TriggerTestHaptics();
     }
 
     private void SettingsControl_Changed(object sender, RoutedEventArgs e)
