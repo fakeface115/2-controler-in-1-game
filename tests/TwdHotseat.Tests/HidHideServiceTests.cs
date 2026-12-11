@@ -1,4 +1,5 @@
 using TwdHotseat.Core.Native;
+using TwdHotseat.Core.Services;
 using Xunit;
 
 namespace TwdHotseat.Tests;
@@ -88,5 +89,31 @@ public class HidHideServiceTests
 
         Assert.False(ControllerDetector.IsVirtualAncestorId(@"USB\VID_045E&PID_028E\Flydigi_VADER3"));
         Assert.False(ControllerDetector.IsVirtualAncestorId(@"USB\ROOT_HUB30\4&123456&0&0"));
+    }
+
+    [Fact]
+    public void PnPGamepadScanner_ExcludesViGEmAndRootSystemChains_AllowsPhysicalUsbChains()
+    {
+        Assert.True(PnPGamepadScanner.IsVirtualBusAncestorChain(
+        [
+            @"HID\VID_045E&PID_028E&IG_01\3&966d8b0&0&0000",
+            @"USB\VID_045E&PID_028E&IG_01\2&dee0f28&0&01",
+            @"USB\VID_045E&PID_028E\01",
+            @"ROOT\SYSTEM\0001"
+        ]));
+
+        Assert.True(PnPGamepadScanner.IsVirtualBusAncestorChain(
+        [
+            @"HID\VID_045E&PID_028E\123",
+            @"SWD\VIGEM\{00000000-0000-0000-0000-000000000000}"
+        ]));
+
+        Assert.False(PnPGamepadScanner.IsVirtualBusAncestorChain(
+        [
+            @"HID\VID_045E&PID_028E&IG_05\7&2597ae1f&0&0000",
+            @"USB\VID_045E&PID_028E&IG_05\6&17d470fd&0&05",
+            @"USB\VID_045E&PID_028E\Flydigi_VADER3",
+            @"USB\ROOT_HUB30\4&123456&0&0"
+        ]));
     }
 }

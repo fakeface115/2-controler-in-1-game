@@ -10,6 +10,7 @@ using TwdHotseat.App.Controls;
 using TwdHotseat.App.Services;
 using TwdHotseat.Core.Models;
 using TwdHotseat.Core.Native;
+using TwdHotseat.Core.Services;
 
 namespace TwdHotseat.App.UI;
 
@@ -31,6 +32,7 @@ public partial class MainWindow : Window
 
     private readonly OverlayWindow _overlay = new();
     private readonly MergerRunner _runner;
+    private readonly GamepadCloakService _cloakService = new();
     private readonly DispatcherTimer _uiRenderTimer;
     private readonly DispatcherTimer _autoSaveTimer;
 
@@ -137,7 +139,7 @@ public partial class MainWindow : Window
             _overlay.Show();
 
             _runner.Start();
-            _ = RefreshDriverAndHidHideStatusAsync();
+            _ = InitializeCloakOnStartupAsync();
             _uiRenderTimer.Start();
         };
 
@@ -147,6 +149,7 @@ public partial class MainWindow : Window
             SaveActiveProfileNow();
             _uiRenderTimer.Stop();
             _runner.Dispose();
+            try { _cloakService.DisposeAsync().AsTask().Wait(3000); } catch { }
             _overlay.Close();
         };
     }
@@ -828,25 +831,33 @@ public partial class MainWindow : Window
         return File.Exists(exeCandidate) ? exeCandidate : (Environment.ProcessPath ?? exeCandidate);
     }
 
+    private async Task InitializeCloakOnStartupAsync()
+    {
+        await RefreshDriverAndHidHideStatusAsync();
+        if (_driversReady && !_hidProtected && _cloakService.IsDriverReady)
+        {
+            await EnableCloakFlowAsync(showDialogOnFinish: false);
+        }
+    }
+
     private async Task RefreshDriverAndHidHideStatusAsync()
     {
-        string exePath = ResolveAppExePath();
-        var (report, status) = await Task.Run(() =>
+        var (report, cloakActive) = await Task.Run(() =>
         {
             var r = DriverDetector.Detect();
-            var s = r.AllReady ? HidHideService.QueryStatus(r.HidHideCliPath, exePath) : null;
-            return (r, s);
+            bool active = r.AllReady && _cloakService.IsCloakActive;
+            return (r, active);
         });
 
         _driversReady = report.AllReady;
-        if (!_driversReady || status is null)
+        if (!_driversReady)
         {
             _hidProtected = false;
             BtnHidHideGuard.Content = "安装虚拟手柄驱动";
             return;
         }
 
-        _hidProtected = status.IsFullyProtected;
+        _hidProtected = cloakActive;
         BtnHidHideGuard.Content = _hidProtected
             ? "防抢保护: 已开启 (点此关闭)"
             : "防抢保护: 未开启 (点此启用)";
@@ -855,60 +866,94 @@ public partial class MainWindow : Window
     private async void BtnHidHideGuard_Click(object sender, RoutedEventArgs e)
     {
         if (_hidGuardBusy) return;
+
+        var report = await Task.Run(DriverDetector.Detect);
+        if (!report.AllReady)
+        {
+            string? dir = AppContext.BaseDirectory;
+            for (int i = 0; i < 6 && dir is not null; i++)
+            {
+                string bat = System.IO.Path.Combine(dir, "scripts", "install-drivers.bat");
+                if (File.Exists(bat))
+                {
+                    Process.Start(new ProcessStartInfo { FileName = bat, UseShellExecute = true });
+                    return;
+                }
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+            MessageBox.Show(this, "请先安装 ViGEmBus 与 HidHide 驱动。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (_hidProtected)
+        {
+            _hidGuardBusy = true;
+            BtnHidHideGuard.IsEnabled = false;
+            BtnHidHideGuard.Content = "正在恢复物理手柄...";
+            try
+            {
+                var res = await _cloakService.DisableCloakAsync();
+                _hidProtected = res.IsCloakActive;
+                if (_config.OverlayEnabled)
+                {
+                    _overlay.ShowToast(new OverlayToastEvent(res.SummaryMessage, OverlayToastTone.Info, 1800));
+                }
+            }
+            finally
+            {
+                _hidGuardBusy = false;
+                BtnHidHideGuard.IsEnabled = true;
+                BtnHidHideGuard.Content = _hidProtected
+                    ? "防抢保护: 已开启 (点此关闭)"
+                    : "防抢保护: 未开启 (点此启用)";
+            }
+            return;
+        }
+
+        await EnableCloakFlowAsync(showDialogOnFinish: true);
+    }
+
+    private async Task EnableCloakFlowAsync(bool showDialogOnFinish)
+    {
+        if (_hidGuardBusy) return;
         _hidGuardBusy = true;
         BtnHidHideGuard.IsEnabled = false;
+        BtnHidHideGuard.Content = "正在隐藏并重建设备栈...";
 
         try
         {
-            var report = await Task.Run(DriverDetector.Detect);
-            if (!report.AllReady)
+            var result = await _cloakService.EnableCloakAsync(
+                reconnectVirtualWhileDisabledAsync: () => Task.Run(() => _runner.ReconnectVirtualController()));
+
+            _hidProtected = result.IsCloakActive;
+
+            if (result.SteamInWhitelistWarning)
             {
-                string? dir = AppContext.BaseDirectory;
-                for (int i = 0; i < 6 && dir is not null; i++)
+                if (_config.OverlayEnabled)
                 {
-                    string bat = System.IO.Path.Combine(dir, "scripts", "install-drivers.bat");
-                    if (File.Exists(bat))
-                    {
-                        Process.Start(new ProcessStartInfo { FileName = bat, UseShellExecute = true });
-                        return;
-                    }
-                    dir = Directory.GetParent(dir)?.FullName;
+                    _overlay.ShowToast(new OverlayToastEvent("警告: steam.exe 在 HidHide 白名单中，将自动移除", OverlayToastTone.Warning, 2200));
                 }
-                MessageBox.Show(this, "请先安装 ViGEmBus 与 HidHide 驱动。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                _cloakService.RemoveSteamFromWhitelist();
             }
 
-            if (string.IsNullOrEmpty(report.HidHideCliPath)) return;
-
-            if (_hidProtected)
+            if (showDialogOnFinish)
             {
-                BtnHidHideGuard.Content = "正在关闭防抢...";
-                bool disabled = await Task.Run(() => HidHideService.SetCloakEnabled(report.HidHideCliPath, false));
-                if (disabled)
-                    await RefreshDriverAndHidHideStatusAsync();
-                return;
+                if (result.Success)
+                {
+                    MessageBox.Show(this,
+                        $"{result.SummaryMessage}\n\n已开启崩溃兜底守护，关闭本软件时会自动恢复物理手柄。",
+                        "防抢保护已开启",
+                        MessageBoxButton.OK,
+                        result.NeedsRestart ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                }
+                else
+                {
+                    MessageBox.Show(this, result.SummaryMessage, "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
-
-            BtnHidHideGuard.Content = "正在配置防抢...";
-            string exePath = ResolveAppExePath();
-            var (applied, physicalCount) = await Task.Run(() =>
+            else if (result.Success && _config.OverlayEnabled)
             {
-                var status = HidHideService.QueryStatus(report.HidHideCliPath, exePath);
-                bool ok = HidHideService.ApplyOneClickProtection(report.HidHideCliPath, exePath, status.PresentPhysicalDevices);
-                if (ok)
-                    _runner.ReconnectVirtualController();
-                return (ok, status.PresentPhysicalDevices.Count);
-            });
-
-            await RefreshDriverAndHidHideStatusAsync();
-
-            if (applied)
-            {
-                MessageBox.Show(this, "已开启防抢手柄保护并隐藏物理手柄。\n\n请【拔插一次物理手柄】或【重启游戏】，让游戏仅识别虚拟 Xbox 360 手柄。", "配置完成", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            else if (physicalCount == 0)
-            {
-                MessageBox.Show(this, "未检测到已插入的物理手柄（或 UAC 提权被取消）。请先插好手柄，或确认已安装并重启生效 HidHide 驱动。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                _overlay.ShowToast(new OverlayToastEvent($"防抢已就绪 · 已隐藏 {result.HiddenCount} 节点", OverlayToastTone.Success, 1800));
             }
         }
         finally

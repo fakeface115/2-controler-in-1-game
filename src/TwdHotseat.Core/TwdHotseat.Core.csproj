@@ -5,4 +5,7 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Nefarius.Drivers.HidHide" Version="3.5.1" />
+  </ItemGroup>
 </Project>
