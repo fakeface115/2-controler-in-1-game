@@ -25,7 +25,8 @@ public sealed class HotseatCoordinator
     private enum HapticKind
     {
         BatonDoublePulse = 0,
-        LockTick = 1
+        LockTick = 1,
+        VoteOpenPulse = 2
     }
 
     private sealed class ActiveHapticState
@@ -507,6 +508,10 @@ public sealed class HotseatCoordinator
         foreach (int p in enabled)
         {
             _heldAtVoteStart[p] = calibrated.GetValueOrDefault(p).Buttons;
+            if (_config.VoteOpenHaptic)
+            {
+                EnqueueHaptic(p, HapticKind.VoteOpenPulse, insideStep: true);
+            }
         }
 
         if (triggerPlayer > 0)
@@ -694,13 +699,25 @@ public sealed class HotseatCoordinator
             RumbleState pulse;
             if (st.Kind == HapticKind.BatonDoublePulse)
             {
-                // High-torque unmistakable double tap: 105ms ON -> 65ms OFF -> 105ms ON
-                if (st.ElapsedMs < 105)
-                    pulse = new RumbleState(220, 175);
-                else if (st.ElapsedMs < 170)
+                // Full-power unmistakable double tap: 200ms ON -> 90ms OFF -> 200ms ON
+                if (st.ElapsedMs < 200)
+                    pulse = new RumbleState(255, 255);
+                else if (st.ElapsedMs < 290)
                     pulse = RumbleState.Zero;
-                else if (st.ElapsedMs < 275)
-                    pulse = new RumbleState(220, 175);
+                else if (st.ElapsedMs < 490)
+                    pulse = new RumbleState(255, 255);
+                else
+                {
+                    dict[playerNum] = RumbleState.Zero;
+                    finished.Add(playerNum);
+                    continue;
+                }
+            }
+            else if (st.Kind == HapticKind.VoteOpenPulse)
+            {
+                // Strong all-voter alert pulse when Hardcore Voting opens: 250ms full torque
+                if (st.ElapsedMs < 250)
+                    pulse = new RumbleState(255, 255);
                 else
                 {
                     dict[playerNum] = RumbleState.Zero;
@@ -710,9 +727,9 @@ public sealed class HotseatCoordinator
             }
             else
             {
-                // Crisp Lock-In confirmation tick: 55ms @ high torque
-                if (st.ElapsedMs < 55)
-                    pulse = new RumbleState(220, 190);
+                // Crisp Lock-In confirmation pulse: 120ms full torque
+                if (st.ElapsedMs < 120)
+                    pulse = new RumbleState(255, 255);
                 else
                 {
                     dict[playerNum] = RumbleState.Zero;

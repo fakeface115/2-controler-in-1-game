@@ -365,6 +365,7 @@ public partial class MainWindow : Window
         _config.HardcoreVoteDurationMs = (int)Math.Round(SliderVoteDuration.Value * 1000.0);
         TxtVoteDurationSec.Text = $"{SliderVoteDuration.Value:0.0}s";
         _config.AllowDPadVote = ChkAllowDPadVote.IsChecked == true;
+        _config.VoteOpenHaptic = ChkVoteLockHaptic.IsChecked == true;
         _config.VoteLockHaptic = ChkVoteLockHaptic.IsChecked == true;
 
         UpdateVotingControlsVisualState();

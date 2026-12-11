@@ -340,7 +340,7 @@
 
                                     <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
                                         <CheckBox x:Name="ChkAllowDPadVote" Style="{StaticResource SwissSwitch}" IsChecked="False" Content="含方向键" Margin="0,0,8,0" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
-                                        <CheckBox x:Name="ChkVoteLockHaptic" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="锁票震动" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
+                                        <CheckBox x:Name="ChkVoteLockHaptic" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="投票震动" ToolTip="投票开启提醒及锁票确认均触发震动" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>

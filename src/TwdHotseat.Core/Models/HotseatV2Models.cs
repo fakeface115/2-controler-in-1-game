@@ -50,6 +50,7 @@ public sealed class MergerConfig
     public int VoteExecutePulseMs { get; set; } = 120;
     public VoteTieBreakerRule TieBreakerRule { get; set; } = VoteTieBreakerRule.Random;
     public bool AllowDPadVote { get; set; } = false;
+    public bool VoteOpenHaptic { get; set; } = true;
     public bool VoteLockHaptic { get; set; } = true;
 
     public bool AntiConsecutivePass { get; set; } = true;

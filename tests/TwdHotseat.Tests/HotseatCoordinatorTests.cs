@@ -59,7 +59,7 @@ public class HotseatCoordinatorTests
     }
 
     [Fact]
-    public void BatonPass_EmitsDoubleShortHighTorqueHapticPulseExclusivelyToNewActivePlayer()
+    public void BatonPass_EmitsDoubleFullPowerHapticPulseExclusivelyToNewActivePlayer()
     {
         var cfg = CreateThreePlayerConfig();
         var coord = new HotseatCoordinator(cfg);
@@ -69,19 +69,19 @@ public class HotseatCoordinatorTests
         var handoff = coord.Step(new Dictionary<int, GamepadState> { [1] = passCombo }, 4);
 
         Assert.Equal(2, handoff.ActivePlayerNumber);
-        Assert.True(handoff.HapticOverrides.TryGetValue(2, out var p2Pulse1) && p2Pulse1!.Value.LargeMotor >= 200);
+        Assert.Equal(new RumbleState(255, 255), handoff.HapticOverrides[2]);
         Assert.False(handoff.HapticOverrides.ContainsKey(1));
 
-        // 105ms later -> enters 65ms OFF gap
-        var offGap = coord.Step(new Dictionary<int, GamepadState>(), 105);
+        // 200ms later -> enters 90ms OFF gap
+        var offGap = coord.Step(new Dictionary<int, GamepadState>(), 200);
         Assert.Equal(RumbleState.Zero, offGap.HapticOverrides[2]);
 
-        // 65ms later -> enters second 105ms ON pulse
-        var on2 = coord.Step(new Dictionary<int, GamepadState>(), 65);
-        Assert.True(on2.HapticOverrides[2]!.Value.LargeMotor >= 200);
+        // 90ms later -> enters second 200ms ON pulse
+        var on2 = coord.Step(new Dictionary<int, GamepadState>(), 90);
+        Assert.Equal(new RumbleState(255, 255), on2.HapticOverrides[2]);
 
-        // 110ms later -> haptic finishes cleanly
-        var done = coord.Step(new Dictionary<int, GamepadState>(), 110);
+        // 205ms later -> haptic finishes cleanly
+        var done = coord.Step(new Dictionary<int, GamepadState>(), 205);
         Assert.Equal(RumbleState.Zero, done.HapticOverrides[2]);
     }
 
@@ -174,14 +174,19 @@ public class HotseatCoordinatorTests
         var coord = new HotseatCoordinator(cfg);
 
         // 1P holds A BEFORE voting opens (must not lock in prematurely!)
+        // AND all enabled voters (1, 2, 3) receive the 250ms Vote-Open alert vibration
         var preHeld = GamepadState.Neutral.WithButton(GamepadButtons.A | GamepadButtons.Back | GamepadButtons.Start, true);
         var openStep = coord.Step(new Dictionary<int, GamepadState> { [1] = preHeld }, 10);
         Assert.NotNull(openStep.HardcoreVote);
         Assert.True(openStep.HardcoreVote!.IsVoting);
         Assert.Equal(GamepadState.Neutral, openStep.OutputFrame.Output); // Input Lockout
+        Assert.Equal(new RumbleState(255, 255), openStep.HapticOverrides[1]);
+        Assert.Equal(new RumbleState(255, 255), openStep.HapticOverrides[2]);
+        Assert.Equal(new RumbleState(255, 255), openStep.HapticOverrides[3]);
 
-        // Release keys and pass 120ms opening grace window; normal stick movement must STILL be locked out
-        coord.Step(new Dictionary<int, GamepadState>(), 130);
+        // Release keys and let 250ms vote-open buzz finish + opening grace window pass; movement must STILL be locked out
+        var afterBuzz = coord.Step(new Dictionary<int, GamepadState>(), 255);
+        Assert.Equal(RumbleState.Zero, afterBuzz.HapticOverrides[1]);
         var moveAttempt = coord.Step(new Dictionary<int, GamepadState>
         {
             [1] = new GamepadState(GamepadButtons.None, 0, 0, 28000, 0, 0, 0)
@@ -189,14 +194,14 @@ public class HotseatCoordinatorTests
         Assert.Equal(GamepadState.Neutral, moveAttempt.OutputFrame.Output);
         Assert.Empty(moveAttempt.HardcoreVote!.LockedGroups);
 
-        // 1P locks B (receives 55ms haptic tick), 2P locks X, then 1P tries to cheat & change to A (must be ignored!)
+        // 1P locks B (receives 120ms lock-in confirm pulse), 2P locks X, then 1P tries to cheat & change to A (must be ignored!)
         var v1 = coord.Step(new Dictionary<int, GamepadState>
         {
             [1] = GamepadState.Neutral.WithButton(GamepadButtons.B, true),
             [2] = GamepadState.Neutral.WithButton(GamepadButtons.X, true)
         }, 10);
-        Assert.True(v1.HapticOverrides[1]!.Value.LargeMotor >= 200);
-        Assert.True(v1.HapticOverrides[2]!.Value.LargeMotor >= 200);
+        Assert.Equal(new RumbleState(255, 255), v1.HapticOverrides[1]);
+        Assert.Equal(new RumbleState(255, 255), v1.HapticOverrides[2]);
         Assert.Equal(2, v1.HardcoreVote!.LockedCount);
         Assert.Contains("小明", v1.HardcoreVote.LockedGroups.SelectMany(g => g.PlayerNames!));
 
