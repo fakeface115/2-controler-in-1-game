@@ -186,21 +186,36 @@ public static class PnPGamepadScanner
             }
         }
 
-        // 3. Collect standalone HIDClass physical game controllers (e.g., xinputhid.inf Xbox One/Series, PS, Switch)
+        // 3. Collect standalone HIDClass physical game controllers (e.g., xinputhid.inf / dc1-controller Xbox One/Series, PS, Switch)
         foreach (string hidId in gameHidSet)
         {
             if (xnaCoveredHidIds.Contains(hidId))
                 continue;
 
             hideSet.Add(hidId);
-            restartRoots.Add(hidId);
 
+            string restartTarget = hidId;
             if (CfgMgr32Native.CM_Locate_DevNodeW(out uint hidInst, hidId, CfgMgr32Native.CM_LOCATE_DEVNODE_NORMAL) == CfgMgr32Native.CR_SUCCESS)
             {
+                if (CfgMgr32Native.CM_Get_Parent(out uint parentInst, hidInst, 0) == CfgMgr32Native.CR_SUCCESS && parentInst != 0)
+                {
+                    string? parentId = CfgMgr32Native.GetDeviceId(parentInst);
+                    Guid? parentClass = CfgMgr32Native.GetGuidProperty(parentInst, CfgMgr32Native.DEVPKEY_Device_ClassGuid);
+                    if (!string.IsNullOrWhiteSpace(parentId) &&
+                        !IsVirtualAncestorId(parentId) &&
+                        parentClass == CfgMgr32Native.HidClassGuid &&
+                        parentId.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase))
+                    {
+                        restartTarget = parentId;
+                    }
+                }
+
                 string? desc = CfgMgr32Native.GetStringProperty(hidInst, CfgMgr32Native.DEVPKEY_Device_FriendlyName)
                                ?? CfgMgr32Native.GetStringProperty(hidInst, CfgMgr32Native.DEVPKEY_Device_DeviceDesc);
                 descriptions.Add($"{(string.IsNullOrWhiteSpace(desc) ? "HID Gamepad" : desc)} ({hidId})");
             }
+
+            restartRoots.Add(restartTarget);
         }
 
         return new PhysicalGamepadDeviceSet(

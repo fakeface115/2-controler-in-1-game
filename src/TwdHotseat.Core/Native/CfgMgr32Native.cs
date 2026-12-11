@@ -11,8 +11,8 @@ public static class CfgMgr32Native
 {
     public const uint CR_SUCCESS = 0x00000000;
     public const uint CR_NO_SUCH_DEVNODE = 0x0000000D;
-    public const uint CR_NEED_RESTART = 0x0000001A;
-    public const uint CR_BUFFER_SMALL = 0x0000001E;
+    public const uint CR_BUFFER_SMALL = 0x0000001A;
+    public const uint CR_NEED_RESTART = 0x00000022;
     public const uint CR_NOT_DISABLEABLE = 0x00000028;
     public const uint CR_ACCESS_DENIED = 0x00000033;
 

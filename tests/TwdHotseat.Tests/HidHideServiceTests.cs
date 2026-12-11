@@ -116,4 +116,13 @@ public class HidHideServiceTests
             @"USB\ROOT_HUB30\4&123456&0&0"
         ]));
     }
+
+    [Fact]
+    public void CfgMgr32Constants_MatchOfficialWindowsSdk()
+    {
+        // Ensures CM_Get_DevNode_PropertyW two-step buffer probing works so PnPGamepadScanner
+        // never misses XboxComposite / xinputhid HardwareIds.
+        Assert.Equal(0x0000001Au, CfgMgr32Native.CR_BUFFER_SMALL);
+        Assert.Equal(0x00000022u, CfgMgr32Native.CR_NEED_RESTART);
+    }
 }

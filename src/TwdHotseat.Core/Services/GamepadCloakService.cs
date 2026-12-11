@@ -122,12 +122,18 @@ public sealed class GamepadCloakService : IAsyncDisposable
                 logs.Add("已关闭 HidHide 反向模式 (IsAppListInverted = false)");
             }
 
-            // 2. Register current executable in HidHide whitelist
+            // 2. Register current executable(s) in HidHide whitelist
             string appPath = ResolveAppPath();
             if (!string.IsNullOrWhiteSpace(appPath))
             {
                 _hidHide.AddApplicationPath(appPath, throwIfInvalid: false);
                 logs.Add($"已加入白名单: {appPath}");
+            }
+            if (!string.IsNullOrWhiteSpace(Environment.ProcessPath) &&
+                !Environment.ProcessPath.Equals(appPath, StringComparison.OrdinalIgnoreCase))
+            {
+                _hidHide.AddApplicationPath(Environment.ProcessPath, throwIfInvalid: false);
+                logs.Add($"已加入进程路径白名单: {Environment.ProcessPath}");
             }
 
             // 3. Warn if steam.exe is in whitelist (would bypass hiding)

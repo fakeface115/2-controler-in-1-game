@@ -45,6 +45,7 @@ public sealed class MergerRunner : IDisposable
     private Thread? _workerThread;
     private volatile bool _stopRequested;
     private volatile bool _mergingPaused;
+    private volatile bool _isReconnectingVirtual;
 
     private RumbleState _latestGameRumble = RumbleState.Zero;
     private readonly RumbleState[] _lastSentRumble = new RumbleState[4];
@@ -191,9 +192,23 @@ public sealed class MergerRunner : IDisposable
 
     public void ReconnectVirtualController()
     {
-        StopAllPhysicalRumble();
-        lock (_lock) { _latestGameRumble = RumbleState.Zero; }
-        _sink.Reconnect();
+        _isReconnectingVirtual = true;
+        try
+        {
+            StopAllPhysicalRumble();
+            lock (_lock) { _latestGameRumble = RumbleState.Zero; }
+            _sink.Reconnect();
+            AutoAssignPhysicalSlots();
+            RefreshHardwareMetadata();
+        }
+        finally
+        {
+            _isReconnectingVirtual = false;
+        }
+    }
+
+    public void ReconcilePhysicalSlotsAfterDeviceChange()
+    {
         AutoAssignPhysicalSlots();
         RefreshHardwareMetadata();
     }
@@ -211,37 +226,26 @@ public sealed class MergerRunner : IDisposable
         lock (_lock)
         {
             var used = new HashSet<int>();
-            foreach (var p in _config.Players)
-            {
-                if (p.Enabled && p.XInputSlot != virt && connected.Contains(p.XInputSlot) && used.Add(p.XInputSlot))
-                    continue;
+            var ordered = _config.Players.OrderBy(p => p.PlayerNumber).ToList();
 
-                if (p.XInputSlot == virt)
+            foreach (var p in ordered)
+            {
+                if (p.XInputSlot == virt || !connected.Contains(p.XInputSlot) || !used.Add(p.XInputSlot))
+                {
                     p.XInputSlot = -1;
+                }
             }
 
-            foreach (var p in _config.Players)
+            foreach (var p in ordered)
             {
-                if (p.XInputSlot >= 0 && p.XInputSlot != virt && connected.Contains(p.XInputSlot))
-                {
-                    used.Add(p.XInputSlot);
+                if (p.XInputSlot >= 0)
                     continue;
-                }
 
                 int freeConn = connected.FirstOrDefault(s => !used.Contains(s), -1);
                 if (freeConn >= 0)
                 {
                     p.XInputSlot = freeConn;
                     used.Add(freeConn);
-                }
-                else
-                {
-                    int anyFree = Enumerable.Range(0, 4).FirstOrDefault(s => s != virt && !used.Contains(s), -1);
-                    if (anyFree >= 0)
-                    {
-                        p.XInputSlot = anyFree;
-                        used.Add(anyFree);
-                    }
                 }
             }
         }
@@ -285,6 +289,13 @@ public sealed class MergerRunner : IDisposable
 
         while (!_stopRequested)
         {
+            if (_isReconnectingVirtual)
+            {
+                Thread.Sleep(5);
+                prevTick = sw.ElapsedTicks;
+                continue;
+            }
+
             long cycleStartTicks = sw.ElapsedTicks;
             double nowMs = cycleStartTicks * 1000.0 / Stopwatch.Frequency;
             int elapsedMs = (int)Math.Clamp((cycleStartTicks - prevTick) * 1000.0 / Stopwatch.Frequency, 1, 50);

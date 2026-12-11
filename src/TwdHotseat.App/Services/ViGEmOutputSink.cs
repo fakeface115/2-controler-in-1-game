@@ -18,6 +18,7 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
     private GamepadState _lastSubmitted;
     private bool _hasSubmitted;
     private int? _virtualUserIndex;
+    private long _lastFallbackProbeMs;
     private HashSet<int> _slotsBeforeConnect = [];
 
     public bool IsConnected { get; private set; }
@@ -36,6 +37,11 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
             {
                 if (_virtualUserIndex.HasValue || !IsConnected || _controller is null)
                     return _virtualUserIndex;
+
+                long now = Environment.TickCount64;
+                if (now - _lastFallbackProbeMs < 400)
+                    return null;
+                _lastFallbackProbeMs = now;
 
                 int? resolved = TryProbeVirtualSlotUnsafe();
                 if (resolved.HasValue)
@@ -66,53 +72,48 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
         }
     }
 
+    private const short ProbeSignatureLX = 1337;
+    private const short ProbeSignatureRY = -1337;
+
     private int? TryProbeVirtualSlotUnsafe()
     {
-        if (_controller is not null)
+        if (_controller is null)
+            return null;
+
+        // Deterministic ground-truth identification: pulse an unmistakable two-axis
+        // signature (LX=1337, RY=-1337) and read back XInputGetState(0..3) directly.
+        // We NEVER blindly trust _controller.UserIndex or newly-appeared slot diffs,
+        // because mixed XUSB/xinputhid controllers can disagree on LED vs XInput slot index.
+        try
         {
-            try
-            {
-                int idx = _controller.UserIndex;
-                if (idx is >= 0 and <= 3)
-                    return idx;
-            }
-            catch
-            {
-                // UserIndex may not be ready until Windows PnP finishes enumerating the device.
-            }
-        }
+            _controller.SetAxisValue(Xbox360Axis.LeftThumbX, ProbeSignatureLX);
+            _controller.SetAxisValue(Xbox360Axis.RightThumbY, ProbeSignatureRY);
+            _controller.SubmitReport();
+            Thread.Sleep(20);
 
-        var afterSlots = ControllerDetector.GetConnectedXInputSlots();
-        int newlyAppeared = afterSlots.FirstOrDefault(s => !_slotsBeforeConnect.Contains(s), -1);
-        if (newlyAppeared >= 0)
-            return newlyAppeared;
-
-        // Deterministic fallback: briefly pulse LeftThumbX = 17 (0.05%, well inside any deadzone)
-        // and read XInputGetState to identify our exact virtual slot with 100% certainty.
-        if (_controller is not null)
-        {
-            try
+            var xReader = new XInputControllerReader();
+            int? matched = null;
+            for (int s = 0; s < 4; s++)
             {
-                _controller.SetAxisValue(Xbox360Axis.LeftThumbX, 17);
-                _controller.SubmitReport();
-                Thread.Sleep(20);
-
-                var xReader = new XInputControllerReader();
-                for (int s = 0; s < 4; s++)
+                if (xReader.TryGetState(s, out var st) &&
+                    st.LeftThumbX == ProbeSignatureLX &&
+                    st.RightThumbY == ProbeSignatureRY)
                 {
-                    if (xReader.TryGetState(s, out var st) && st.LeftThumbX == 17)
-                    {
-                        _controller.SetAxisValue(Xbox360Axis.LeftThumbX, 0);
-                        _controller.SubmitReport();
-                        return s;
-                    }
+                    matched = s;
+                    break;
                 }
-
-                _controller.SetAxisValue(Xbox360Axis.LeftThumbX, 0);
-                _controller.SubmitReport();
             }
-            catch { }
+
+            short restoreLX = _hasSubmitted ? _lastSubmitted.LeftThumbX : (short)0;
+            short restoreRY = _hasSubmitted ? _lastSubmitted.RightThumbY : (short)0;
+            _controller.SetAxisValue(Xbox360Axis.LeftThumbX, restoreLX);
+            _controller.SetAxisValue(Xbox360Axis.RightThumbY, restoreRY);
+            _controller.SubmitReport();
+
+            if (matched.HasValue)
+                return matched.Value;
         }
+        catch { }
 
         return null;
     }
@@ -132,11 +133,13 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
             };
             _controller.Connect();
             _controller.SubmitReport();
+            Thread.Sleep(35);
 
-            // Wait up to 2000ms (80 x 25ms) for Windows PnP to assign the XInput slot
+            // Wait up to 2000ms for Windows PnP to assign the XInput slot
+            // and verify it via deterministic dual-axis signature (LX=1337, RY=-1337)
             // so the virtual Xbox 360 controller is NEVER mistaken for a physical controller.
             int? detectedSlot = null;
-            for (int attempt = 0; attempt < 80; attempt++)
+            for (int attempt = 0; attempt < 50; attempt++)
             {
                 detectedSlot = TryProbeVirtualSlotUnsafe();
                 if (detectedSlot.HasValue)

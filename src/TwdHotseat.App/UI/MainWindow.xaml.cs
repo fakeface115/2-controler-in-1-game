@@ -983,8 +983,10 @@ public partial class MainWindow : Window
     private async Task InitializeCloakOnStartupAsync()
     {
         await RefreshDriverAndHidHideStatusAsync();
-        if (_driversReady && !_hidProtected && _cloakService.IsDriverReady)
+        if (_driversReady && _cloakService.IsDriverReady)
         {
+            // Always reconcile HidHide rules, whitelist, and crash-recovery watchdog on startup
+            // even if IsActive was left true by an older version or interrupted session.
             await EnableCloakFlowAsync(showDialogOnFinish: false);
         }
     }
@@ -1079,6 +1081,8 @@ public partial class MainWindow : Window
             {
                 var res = await _cloakService.DisableCloakAsync();
                 _hidProtected = res.IsCloakActive;
+                await Task.Delay(350);
+                _runner.ReconcilePhysicalSlotsAfterDeviceChange();
                 if (_config.OverlayEnabled)
                 {
                     _overlay.ShowToast(new OverlayToastEvent(res.SummaryMessage, OverlayToastTone.Info, 1800));
@@ -1110,6 +1114,8 @@ public partial class MainWindow : Window
                 reconnectVirtualWhileDisabledAsync: () => Task.Run(() => _runner.ReconnectVirtualController()));
 
             _hidProtected = result.IsCloakActive;
+            await Task.Delay(350);
+            _runner.ReconcilePhysicalSlotsAfterDeviceChange();
 
             if (result.SteamInWhitelistWarning)
             {
