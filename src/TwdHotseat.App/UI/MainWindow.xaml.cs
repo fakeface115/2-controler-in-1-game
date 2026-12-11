@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _uiRenderTimer;
     private readonly DispatcherTimer _autoSaveTimer;
 
+    private bool _isSidebarExpanded = true;
     private bool _suppressUiEvents;
     private bool _driversReady;
     private bool _hidProtected;
@@ -73,7 +74,7 @@ public partial class MainWindow : Window
 
         _settingsEnvelope = _configStore.Load();
         _config = MergerConfigStore.CloneConfig(MergerConfigStore.GetActiveProfile(_settingsEnvelope).Config);
-        ApplyActiveTheme(animate: false);
+        Wpf.Ui.Appearance.ApplicationThemeManager.Apply(Wpf.Ui.Appearance.ApplicationTheme.Dark);
 
         _autoSaveTimer = new DispatcherTimer
         {
@@ -180,21 +181,23 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        ApplyWin11Backdrop(_settingsEnvelope.IsDarkTheme);
+        ApplyWin11Backdrop();
     }
 
-    private void ApplyWin11Backdrop(bool isDark)
+    private void ApplyWin11Backdrop()
     {
         try
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
 
-            int darkMode = isDark ? 1 : 0;
+            int darkMode = 1;
             _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
 
             int backdropType = DWMSBT_TRANSIENTWINDOW;
             _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdropType, sizeof(int));
+
+            Wpf.Ui.Controls.WindowBackdrop.ApplyBackdrop(this, Wpf.Ui.Controls.WindowBackdropType.Acrylic);
         }
         catch
         {
@@ -202,36 +205,55 @@ public partial class MainWindow : Window
         }
     }
 
+    private void BtnToggleSidebar_Click(object sender, RoutedEventArgs e)
+    {
+        _isSidebarExpanded = !_isSidebarExpanded;
+        double targetWidth = _isSidebarExpanded ? 200 : 56;
+        BtnToggleSidebar.Tag = _isSidebarExpanded
+            ? Wpf.Ui.Controls.SymbolRegular.PanelLeftContract16
+            : Wpf.Ui.Controls.SymbolRegular.PanelLeftExpand16;
+
+        var anim = new DoubleAnimationUsingKeyFrames();
+        anim.KeyFrames.Add(new SplineDoubleKeyFrame(targetWidth, TimeSpan.FromMilliseconds(165), new KeySpline(0, 0, 0, 1)));
+        SidebarPanel.BeginAnimation(WidthProperty, anim);
+    }
+
     private void PageNav_Checked(object sender, RoutedEventArgs e)
     {
-        if (PageStage is null || PageRules is null || PageStudio is null)
+        if (PageStage is null || PageModes is null || PageRules is null || PageStudio is null)
             return;
 
-        Grid targetPage = sender == RadNavRules
-            ? PageRules
-            : sender == RadNavStudio
-                ? PageStudio
-                : PageStage;
+        FrameworkElement targetPage = sender == RadNavModes
+            ? PageModes
+            : sender == RadNavRules
+                ? PageRules
+                : sender == RadNavStudio
+                    ? PageStudio
+                    : PageStage;
 
-        TranslateTransform targetOffset = sender == RadNavRules
-            ? PageRulesOffset
-            : sender == RadNavStudio
-                ? PageStudioOffset
-                : PageStageOffset;
-
-        foreach (var (page, offset) in new[]
-        {
+        (FrameworkElement Page, TranslateTransform Offset)[] pages =
+        [
             (PageStage, PageStageOffset),
+            (PageModes, PageModesOffset),
             (PageRules, PageRulesOffset),
             (PageStudio, PageStudioOffset)
-        })
+        ];
+
+        var spline = new KeySpline(0, 0, 0, 1);
+        foreach (var (page, offset) in pages)
         {
             if (page == targetPage)
             {
                 page.Visibility = Visibility.Visible;
-                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-                page.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
-                offset.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+                var opAnim = new DoubleAnimationUsingKeyFrames();
+                opAnim.KeyFrames.Add(new LinearDoubleKeyFrame(0, TimeSpan.Zero));
+                opAnim.KeyFrames.Add(new SplineDoubleKeyFrame(1, TimeSpan.FromMilliseconds(165), spline));
+                page.BeginAnimation(OpacityProperty, opAnim);
+
+                var yAnim = new DoubleAnimationUsingKeyFrames();
+                yAnim.KeyFrames.Add(new LinearDoubleKeyFrame(10, TimeSpan.Zero));
+                yAnim.KeyFrames.Add(new SplineDoubleKeyFrame(0, TimeSpan.FromMilliseconds(175), spline));
+                offset.BeginAnimation(TranslateTransform.YProperty, yAnim);
             }
             else
             {
@@ -239,36 +261,6 @@ public partial class MainWindow : Window
                 page.Opacity = 0;
             }
         }
-    }
-
-    private void ApplyActiveTheme(bool animate)
-    {
-        ThemeManager.ApplyTheme(_settingsEnvelope.IsDarkTheme);
-        ApplyWin11Backdrop(_settingsEnvelope.IsDarkTheme);
-        BtnThemeToggle.Content = _settingsEnvelope.IsDarkTheme ? "☀ 浅色" : "☾ 深色";
-
-        if (!animate || RootShell is null || RootScale is null)
-            return;
-
-        var fade = new DoubleAnimation(0.75, 1.0, TimeSpan.FromMilliseconds(220))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        var scale = new DoubleAnimation(0.992, 1.0, TimeSpan.FromMilliseconds(240))
-        {
-            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.28 }
-        };
-
-        RootShell.BeginAnimation(OpacityProperty, fade);
-        RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
-        RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
-    }
-
-    private void BtnThemeToggle_Click(object sender, RoutedEventArgs e)
-    {
-        _settingsEnvelope.IsDarkTheme = !_settingsEnvelope.IsDarkTheme;
-        _configStore.Save(_settingsEnvelope);
-        ApplyActiveTheme(animate: true);
     }
 
     private void BtnMinimize_Click(object sender, RoutedEventArgs e)
@@ -472,21 +464,21 @@ public partial class MainWindow : Window
         }
         else if (visibleIndices.Count == 2)
         {
-            var top = _playerCards[visibleIndices[0]];
-            top.Visibility = Visibility.Visible;
-            Grid.SetRow(top, 0);
-            Grid.SetRowSpan(top, 1);
-            Grid.SetColumn(top, 0);
-            Grid.SetColumnSpan(top, 2);
-            top.Margin = new Thickness(0, 0, 0, 6);
+            var left = _playerCards[visibleIndices[0]];
+            left.Visibility = Visibility.Visible;
+            Grid.SetRow(left, 0);
+            Grid.SetRowSpan(left, 2);
+            Grid.SetColumn(left, 0);
+            Grid.SetColumnSpan(left, 1);
+            left.Margin = new Thickness(0, 0, 7, 0);
 
-            var bottom = _playerCards[visibleIndices[1]];
-            bottom.Visibility = Visibility.Visible;
-            Grid.SetRow(bottom, 1);
-            Grid.SetRowSpan(bottom, 1);
-            Grid.SetColumn(bottom, 0);
-            Grid.SetColumnSpan(bottom, 2);
-            bottom.Margin = new Thickness(0, 6, 0, 0);
+            var right = _playerCards[visibleIndices[1]];
+            right.Visibility = Visibility.Visible;
+            Grid.SetRow(right, 0);
+            Grid.SetRowSpan(right, 2);
+            Grid.SetColumn(right, 1);
+            Grid.SetColumnSpan(right, 1);
+            right.Margin = new Thickness(7, 0, 0, 0);
         }
         else if (visibleIndices.Count >= 3)
         {
@@ -533,25 +525,25 @@ public partial class MainWindow : Window
             return;
 
         // Top Header Readouts
-        TxtHeaderTelemetry.Text = $"总延迟: {snap.LatencyMs:0.0}ms | 采样率: {snap.SampleRateHz}Hz";
+        TxtHeaderTelemetry.Text = $"{snap.LatencyMs:0.0} ms  ·  {snap.SampleRateHz} Hz";
         TxtVirtualSlotTag.Text = _runner.Sink.VirtualUserIndex is int vs
-            ? $"系统输出槽位: {vs + 1} (XInput {vs})"
-            : "预览模式 (未装 ViGEmBus)";
+            ? $"XInput Slot {vs + 1}"
+            : "Preview";
 
         if (snap.IsMergingPaused)
         {
             DotVirtualStatus.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
-            TxtVirtualStatus.Text = "已暂停 · 按 Ctrl+Shift+M 恢复";
+            TxtVirtualStatus.Text = "已暂停 · Ctrl+Shift+M 恢复";
         }
         else if (_runner.Sink.IsConnected)
         {
             DotVirtualStatus.Fill = new SolidColorBrush(Color.FromRgb(0x10, 0xB9, 0x81));
-            TxtVirtualStatus.Text = "运行中 · 虚拟手柄已启用 (Xbox 360)";
+            TxtVirtualStatus.Text = "虚拟手柄就绪 · Xbox 360";
         }
         else
         {
-            DotVirtualStatus.Fill = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06));
-            TxtVirtualStatus.Text = "预览模式 · 请先安装 ViGEmBus 驱动";
+            DotVirtualStatus.Fill = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+            TxtVirtualStatus.Text = "预览模式 · 待安装驱动";
         }
 
         // Up to 3 Physical Controller Cards + adaptive visibility
@@ -573,19 +565,19 @@ public partial class MainWindow : Window
             _tokenBadges[i].Visibility = p.HasControlToken ? Visibility.Visible : Visibility.Collapsed;
             _playerCards[i].BorderBrush = p.HasControlToken
                 ? WireframeControllerControl.GetMorandiBrush(p.PlayerNumber)
-                : (TryFindResource("BorderSpecular") as Brush) ?? (TryFindResource("BorderSubtle") as Brush) ?? new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
+                : (TryFindResource("BorderRaised") as Brush) ?? new SolidColorBrush(Color.FromRgb(0x28, 0x2C, 0x36));
             _playerCards[i].BorderThickness = new Thickness(p.HasControlToken ? 1.5 : 1);
             _playerCards[i].Opacity = p.Enabled ? 1.0 : 0.55;
 
             _metaTexts[i].Text = p.IsConnected
-                ? $"{p.LatencyMs:0.0}ms | {p.Battery.DisplayText}"
-                : "离线 | --";
+                ? $"{p.LatencyMs:0.0} ms · {p.Battery.DisplayText}"
+                : "离线";
             _modelTexts[i].Text = p.Enabled ? p.ModelName : (p.IsConnected ? $"{p.ModelName} (已禁用)" : "已禁用");
-            _slotButtons[i].Content = p.XInputSlot >= 0 ? $"接口 {p.XInputSlot + 1}" : "未分配";
+            _slotButtons[i].Content = p.XInputSlot >= 0 ? $"Slot {p.XInputSlot + 1}" : "未分配";
         }
 
         UpdatePhysicalCardsLayout(visibleIndices);
-        TxtPhysicalCountSummary.Text = $"已连接 {connectedCount}/{MergerConfig.MaxPhysicalPlayers} · 250Hz";
+        TxtPhysicalCountSummary.Text = $"{connectedCount}/{MergerConfig.MaxPhysicalPlayers} 在线";
 
         // Virtual Output Monitor + Nickname-aware Provenance Tags
         VirtualOutputMonitor.UpdateVirtualMergedState(snap.VirtualOutput, playerNames);
@@ -593,16 +585,16 @@ public partial class MainWindow : Window
         var outState = snap.VirtualOutput.Output;
         int ltPct = (int)Math.Round(outState.LeftTrigger / 255.0 * 100.0);
         int rtPct = (int)Math.Round(outState.RightTrigger / 255.0 * 100.0);
-        string btnStr = outState.Buttons == GamepadButtons.None ? "无" : outState.Buttons.ToString();
-        TxtDigitalReadout.Text = $"LS: ({outState.LeftThumbX / 328},{outState.LeftThumbY / 328})  |  " +
-                                 $"RS: ({outState.RightThumbX / 328},{outState.RightThumbY / 328})  |  " +
-                                 $"LT:{ltPct}% RT:{rtPct}%  |  按键: {btnStr}";
+        string btnLine = outState.Buttons == GamepadButtons.None ? "空载待命" : outState.Buttons.ToString();
+        TxtDigitalReadout.Text = $"LS ({outState.LeftThumbX / 328}, {outState.LeftThumbY / 328})   ·   RS ({outState.RightThumbX / 328}, {outState.RightThumbY / 328})\n" +
+                                 $"LT {ltPct}%   ·   RT {rtPct}%\n" +
+                                 btnLine;
 
         // Baton & Voting status (using live Nickname)
         string lockHint = snap.AntiConsecutivePass && (snap.AntiConsecutiveRemainingMs > 0 || !snap.HasValidInputSinceHandoff)
-            ? $" · 防连丢锁定 ({snap.AntiConsecutiveRemainingMs / 1000.0:0.0}s)"
-            : " · 可交棒";
-        TxtAntiConsecStatus.Text = $"当前控场: {snap.ActivePlayerName}{lockHint}";
+            ? $"冷却 {snap.AntiConsecutiveRemainingMs / 1000.0:0.0}s"
+            : "控场中";
+        TxtAntiConsecStatus.Text = $"{snap.ActivePlayerName} · {lockHint}";
 
         if (snap.HardcoreVote is { IsVoting: true } hv)
         {
@@ -611,15 +603,15 @@ public partial class MainWindow : Window
             BtnStartHardcoreVote.Content = $"取消投票 ({timerStr})";
             string groupsTxt = hv.LockedGroups.Count == 0
                 ? "等待按 A/B/X/Y 锁票"
-                : string.Join(" | ", hv.LockedGroups.Select(g => $"[{g.ButtonLabel}] {string.Join(" ", (g.PlayerNames ?? []).Select(n => $"{n}🔒"))}"));
-            TxtSpectatorVotesBar.Text = $"硬核投票 {timerStr} · {groupsTxt}";
+                : string.Join("  |  ", hv.LockedGroups.Select(g => $"[{g.ButtonLabel}] {string.Join(" ", (g.PlayerNames ?? []).Select(n => $"{n}🔒"))}"));
+            TxtSpectatorVotesBar.Text = $"{timerStr} · {groupsTxt}";
         }
         else
         {
             BtnStartHardcoreVote.Content = "发起投票";
             if (snap.VoteGroups.Count > 0)
             {
-                TxtSpectatorVotesBar.Text = "建议投票: " + string.Join(" | ", snap.VoteGroups.Select(g =>
+                TxtSpectatorVotesBar.Text = string.Join("  |  ", snap.VoteGroups.Select(g =>
                 {
                     var names = g.PlayerNames ?? g.PlayerNumbers.Select(n => $"{n}P").ToList();
                     return $"[{g.ButtonLabel}] {string.Join(" ", names)}";
@@ -631,7 +623,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                TxtSpectatorVotesBar.Text = "观众投票: 无";
+                TxtSpectatorVotesBar.Text = "等待投票";
             }
         }
 
@@ -713,7 +705,7 @@ public partial class MainWindow : Window
         _configStore.Save(_settingsEnvelope);
         if (_config.OverlayEnabled)
         {
-            _overlay.ShowToast(new OverlayToastEvent($"已切换配置: {selected.Name}", OverlayToastTone.Info, 1300));
+            _overlay.ShowToast(new OverlayToastEvent($"已切换配置 · {selected.Name}", OverlayToastTone.Info, 1300));
         }
     }
 
@@ -976,6 +968,51 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateHidHideVisualBadges()
+    {
+        if (!_driversReady)
+        {
+            BtnHidHideGuard.Content = "安装驱动";
+            TxtHidHideState.Text = "缺少驱动";
+            TxtSidebarCloak.Text = "驱动未安装";
+            var warn = TryFindResource("StatusWarning") as Brush ?? Brushes.Orange;
+            var warnBg = TryFindResource("StatusWarningBg") as Brush;
+            var warnFg = TryFindResource("StatusWarningFg") as Brush ?? warn;
+            DotHidHideState.Fill = warn;
+            DotSidebarCloak.Fill = warn;
+            TxtHidHideState.Foreground = warnFg;
+            if (warnBg is not null) BadgeHidHideState.Background = warnBg;
+            return;
+        }
+
+        if (_hidProtected)
+        {
+            BtnHidHideGuard.Content = "关闭保护";
+            TxtHidHideState.Text = "物理手柄已隔离";
+            TxtSidebarCloak.Text = "防抢保护运行中";
+            var ok = TryFindResource("StatusSuccess") as Brush ?? Brushes.LimeGreen;
+            var okBg = TryFindResource("StatusSuccessBg") as Brush;
+            var okFg = TryFindResource("StatusSuccessFg") as Brush ?? ok;
+            DotHidHideState.Fill = ok;
+            DotSidebarCloak.Fill = ok;
+            TxtHidHideState.Foreground = okFg;
+            if (okBg is not null) BadgeHidHideState.Background = okBg;
+        }
+        else
+        {
+            BtnHidHideGuard.Content = "开启保护";
+            TxtHidHideState.Text = "未启用隔离";
+            TxtSidebarCloak.Text = "隔离未开启";
+            var warn = TryFindResource("StatusWarning") as Brush ?? Brushes.Orange;
+            var warnBg = TryFindResource("StatusWarningBg") as Brush;
+            var warnFg = TryFindResource("StatusWarningFg") as Brush ?? warn;
+            DotHidHideState.Fill = warn;
+            DotSidebarCloak.Fill = warn;
+            TxtHidHideState.Foreground = warnFg;
+            if (warnBg is not null) BadgeHidHideState.Background = warnBg;
+        }
+    }
+
     private async Task RefreshDriverAndHidHideStatusAsync()
     {
         var (report, cloakActive) = await Task.Run(() =>
@@ -986,17 +1023,8 @@ public partial class MainWindow : Window
         });
 
         _driversReady = report.AllReady;
-        if (!_driversReady)
-        {
-            _hidProtected = false;
-            BtnHidHideGuard.Content = "安装虚拟手柄驱动";
-            return;
-        }
-
-        _hidProtected = cloakActive;
-        BtnHidHideGuard.Content = _hidProtected
-            ? "防抢保护: 已开启 (点此关闭)"
-            : "防抢保护: 未开启 (点此启用)";
+        _hidProtected = _driversReady && cloakActive;
+        UpdateHidHideVisualBadges();
     }
 
     private async void BtnHidHideGuard_Click(object sender, RoutedEventArgs e)
@@ -1039,9 +1067,7 @@ public partial class MainWindow : Window
             {
                 _hidGuardBusy = false;
                 BtnHidHideGuard.IsEnabled = true;
-                BtnHidHideGuard.Content = _hidProtected
-                    ? "防抢保护: 已开启 (点此关闭)"
-                    : "防抢保护: 未开启 (点此启用)";
+                UpdateHidHideVisualBadges();
             }
             return;
         }
@@ -1054,7 +1080,8 @@ public partial class MainWindow : Window
         if (_hidGuardBusy) return;
         _hidGuardBusy = true;
         BtnHidHideGuard.IsEnabled = false;
-        BtnHidHideGuard.Content = "正在隐藏并重建设备栈...";
+        BtnHidHideGuard.Content = "正在重建设备栈...";
+        TxtHidHideState.Text = "正在隐藏...";
 
         try
         {
@@ -1067,7 +1094,7 @@ public partial class MainWindow : Window
             {
                 if (_config.OverlayEnabled)
                 {
-                    _overlay.ShowToast(new OverlayToastEvent("警告: steam.exe 在 HidHide 白名单中，将自动移除", OverlayToastTone.Warning, 2200));
+                    _overlay.ShowToast(new OverlayToastEvent("发现 steam.exe 在 HidHide 白名单，已自动移除", OverlayToastTone.Warning, 2200));
                 }
                 _cloakService.RemoveSteamFromWhitelist();
             }
@@ -1096,12 +1123,7 @@ public partial class MainWindow : Window
         {
             _hidGuardBusy = false;
             BtnHidHideGuard.IsEnabled = true;
-            if (_driversReady)
-            {
-                BtnHidHideGuard.Content = _hidProtected
-                    ? "防抢保护: 已开启 (点此关闭)"
-                    : "防抢保护: 未开启 (点此启用)";
-            }
+            UpdateHidHideVisualBadges();
         }
     }
 }

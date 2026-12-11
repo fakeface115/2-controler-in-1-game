@@ -1,14 +1,16 @@
 <Application x:Class="TwdHotseat.App.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              StartupUri="UI/MainWindow.xaml">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Index 0: Active Color Palette (swapped dynamically by ThemeManager) -->
-                <ResourceDictionary Source="Themes/ThemeDark.xaml" />
-                <!-- Index 1: Shared ControlTemplates & Apple iOS motion styles -->
-                <ResourceDictionary Source="Themes/Styles.xaml" />
+                <!-- WPF-UI Fluent Dark & SymbolIcon 基础设施 -->
+                <ui:ThemesDictionary Theme="Dark" />
+                <ui:ControlsDictionary />
+                <!-- 权威冷炭黑 Fluent 2 光学设计系统 -->
+                <ResourceDictionary Source="Styles/DesignSystem.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>
