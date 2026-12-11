@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -168,9 +170,81 @@ public partial class MainWindow : Window
         };
     }
 
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    private const int DWMSBT_TRANSIENTWINDOW = 3; // Acrylic
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ApplyWin11Backdrop(_settingsEnvelope.IsDarkTheme);
+    }
+
+    private void ApplyWin11Backdrop(bool isDark)
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            int darkMode = isDark ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
+
+            int backdropType = DWMSBT_TRANSIENTWINDOW;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdropType, sizeof(int));
+        }
+        catch
+        {
+            // Ignore on Windows 10 or systems without DWM Acrylic support
+        }
+    }
+
+    private void PageNav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PageStage is null || PageRules is null || PageStudio is null)
+            return;
+
+        Grid targetPage = sender == RadNavRules
+            ? PageRules
+            : sender == RadNavStudio
+                ? PageStudio
+                : PageStage;
+
+        TranslateTransform targetOffset = sender == RadNavRules
+            ? PageRulesOffset
+            : sender == RadNavStudio
+                ? PageStudioOffset
+                : PageStageOffset;
+
+        foreach (var (page, offset) in new[]
+        {
+            (PageStage, PageStageOffset),
+            (PageRules, PageRulesOffset),
+            (PageStudio, PageStudioOffset)
+        })
+        {
+            if (page == targetPage)
+            {
+                page.Visibility = Visibility.Visible;
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                page.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+                offset.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+            }
+            else
+            {
+                page.Visibility = Visibility.Collapsed;
+                page.Opacity = 0;
+            }
+        }
+    }
+
     private void ApplyActiveTheme(bool animate)
     {
         ThemeManager.ApplyTheme(_settingsEnvelope.IsDarkTheme);
+        ApplyWin11Backdrop(_settingsEnvelope.IsDarkTheme);
         BtnThemeToggle.Content = _settingsEnvelope.IsDarkTheme ? "☀ 浅色" : "☾ 深色";
 
         if (!animate || RootShell is null || RootScale is null)
@@ -499,7 +573,7 @@ public partial class MainWindow : Window
             _tokenBadges[i].Visibility = p.HasControlToken ? Visibility.Visible : Visibility.Collapsed;
             _playerCards[i].BorderBrush = p.HasControlToken
                 ? WireframeControllerControl.GetMorandiBrush(p.PlayerNumber)
-                : (TryFindResource("BorderSubtle") as Brush) ?? new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
+                : (TryFindResource("BorderSpecular") as Brush) ?? (TryFindResource("BorderSubtle") as Brush) ?? new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
             _playerCards[i].BorderThickness = new Thickness(p.HasControlToken ? 1.5 : 1);
             _playerCards[i].Opacity = p.Enabled ? 1.0 : 0.55;
 

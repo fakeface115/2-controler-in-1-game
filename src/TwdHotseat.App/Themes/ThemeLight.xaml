@@ -2,20 +2,49 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- Swiss / Apple Minimalist Light Palette -->
-    <SolidColorBrush x:Key="BgCanvas" Color="#FAF9F6" />
-    <SolidColorBrush x:Key="BgCard" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="BgCanvas" Color="#EBFAF9F6" />
+    <SolidColorBrush x:Key="BgTitlebar" Color="#F2FFFFFF" />
+    <LinearGradientBrush x:Key="BgCard" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFFFFF" Offset="0.0" />
+        <GradientStop Color="#F8F8FA" Offset="1.0" />
+    </LinearGradientBrush>
     <SolidColorBrush x:Key="BgElevated" Color="#F3F4F6" />
     <SolidColorBrush x:Key="BgHover" Color="#E5E7EB" />
     <SolidColorBrush x:Key="BgPressed" Color="#D1D5DB" />
+
+    <!-- Specular Top-Lit Borders -->
+    <LinearGradientBrush x:Key="BorderSpecular" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFFFFFFF" Offset="0.0" />
+        <GradientStop Color="#E2E8F0" Offset="0.45" />
+        <GradientStop Color="#CBD5E1" Offset="1.0" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="BorderSpecularHover" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFFFFFFF" Offset="0.0" />
+        <GradientStop Color="#CBD5E1" Offset="0.45" />
+        <GradientStop Color="#94A3B8" Offset="1.0" />
+    </LinearGradientBrush>
     <SolidColorBrush x:Key="BorderSubtle" Color="#E2E8F0" />
     <SolidColorBrush x:Key="BorderHover" Color="#CBD5E1" />
-    <SolidColorBrush x:Key="TextPrimary" Color="#18181B" />
+
+    <!-- Typography -->
+    <SolidColorBrush x:Key="TextPrimary" Color="#09090B" />
     <SolidColorBrush x:Key="TextSecondary" Color="#64748B" />
-    <SolidColorBrush x:Key="AccentPrimary" Color="#3B82F6" />
-    <SolidColorBrush x:Key="AccentPrimaryHover" Color="#2563EB" />
-    <SolidColorBrush x:Key="ComboSelectedBg" Color="#DBEAFE" />
+    <SolidColorBrush x:Key="TextMicro" Color="#71717A" />
+
+    <!-- Primary High-Contrast Monochrome CTA -->
+    <SolidColorBrush x:Key="PrimaryCtaBg" Color="#09090B" />
+    <SolidColorBrush x:Key="PrimaryCtaHover" Color="#27272A" />
+    <SolidColorBrush x:Key="PrimaryCtaPressed" Color="#3F3F46" />
+    <SolidColorBrush x:Key="PrimaryCtaFg" Color="#FAFAFA" />
+
+    <SolidColorBrush x:Key="AccentPrimary" Color="#09090B" />
+    <SolidColorBrush x:Key="AccentPrimaryHover" Color="#27272A" />
+    <SolidColorBrush x:Key="ComboSelectedBg" Color="#E4E4E7" />
+
+    <!-- Micro Status Glows -->
     <SolidColorBrush x:Key="StatusSuccess" Color="#10B981" />
-    <SolidColorBrush x:Key="StatusWarning" Color="#D97706" />
+    <SolidColorBrush x:Key="StatusWarning" Color="#F59E0B" />
+    <SolidColorBrush x:Key="StatusError" Color="#EF4444" />
     <SolidColorBrush x:Key="DangerCloseHover" Color="#E81123" />
 
     <!-- Token Badges -->
