@@ -17,9 +17,37 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
     private IXbox360Controller? _controller;
     private GamepadState _lastSubmitted;
     private bool _hasSubmitted;
+    private int? _virtualUserIndex;
+    private HashSet<int> _slotsBeforeConnect = [];
 
     public bool IsConnected { get; private set; }
-    public int? VirtualUserIndex { get; private set; }
+
+    public int? VirtualUserIndex
+    {
+        get
+        {
+            if (_virtualUserIndex.HasValue)
+                return _virtualUserIndex;
+
+            if (!IsConnected || _controller is null)
+                return null;
+
+            lock (_sync)
+            {
+                if (_virtualUserIndex.HasValue || !IsConnected || _controller is null)
+                    return _virtualUserIndex;
+
+                int? resolved = TryProbeVirtualSlotUnsafe();
+                if (resolved.HasValue)
+                {
+                    _virtualUserIndex = resolved;
+                    StatusText = $"虚拟 Xbox 360 手柄已连接 (占槽位 {resolved.Value})";
+                }
+                return _virtualUserIndex;
+            }
+        }
+    }
+
     public string StatusText { get; private set; } = string.Empty;
     public event Action<RumbleState>? RumbleReceived;
 
@@ -33,16 +61,37 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
         lock (_sync)
         {
             DisconnectInternal();
-            Thread.Sleep(120);
+            Thread.Sleep(150);
             ConnectInternal();
         }
+    }
+
+    private int? TryProbeVirtualSlotUnsafe()
+    {
+        if (_controller is not null)
+        {
+            try
+            {
+                int idx = _controller.UserIndex;
+                if (idx is >= 0 and <= 3)
+                    return idx;
+            }
+            catch
+            {
+                // UserIndex may not be ready until Windows PnP finishes enumerating the device.
+            }
+        }
+
+        var afterSlots = ControllerDetector.GetConnectedXInputSlots();
+        int newlyAppeared = afterSlots.FirstOrDefault(s => !_slotsBeforeConnect.Contains(s), -1);
+        return newlyAppeared >= 0 ? newlyAppeared : null;
     }
 
     private void ConnectInternal()
     {
         try
         {
-            var beforeSlots = ControllerDetector.GetConnectedXInputSlots().ToHashSet();
+            _slotsBeforeConnect = ControllerDetector.GetConnectedXInputSlots().ToHashSet();
 
             _client = new ViGEmClient();
             _controller = _client.CreateXbox360Controller();
@@ -53,35 +102,19 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
             };
             _controller.Connect();
 
+            // Wait up to 2000ms (80 x 25ms) for Windows PnP to assign the XInput slot
+            // so the virtual Xbox 360 controller is NEVER mistaken for a physical controller.
             int? detectedSlot = null;
-            for (int attempt = 0; attempt < 25; attempt++)
+            for (int attempt = 0; attempt < 80; attempt++)
             {
-                try
-                {
-                    int idx = _controller.UserIndex;
-                    if (idx is >= 0 and <= 3)
-                    {
-                        detectedSlot = idx;
-                        break;
-                    }
-                }
-                catch
-                {
-                    // UserIndex may take a few milliseconds to settle
-                }
-
-                var afterSlots = ControllerDetector.GetConnectedXInputSlots();
-                int newlyAppeared = afterSlots.FirstOrDefault(s => !beforeSlots.Contains(s), -1);
-                if (newlyAppeared >= 0)
-                {
-                    detectedSlot = newlyAppeared;
+                detectedSlot = TryProbeVirtualSlotUnsafe();
+                if (detectedSlot.HasValue)
                     break;
-                }
 
-                Thread.Sleep(15);
+                Thread.Sleep(25);
             }
 
-            VirtualUserIndex = detectedSlot;
+            _virtualUserIndex = detectedSlot;
             IsConnected = true;
             StatusText = detectedSlot.HasValue
                 ? $"虚拟 Xbox 360 手柄已连接 (占槽位 {detectedSlot.Value})"
@@ -92,7 +125,7 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
             _controller = null;
             _client?.Dispose();
             _client = null;
-            VirtualUserIndex = null;
+            _virtualUserIndex = null;
             IsConnected = false;
             StatusText = $"预览模式（未检测到 ViGEmBus 驱动: {ex.Message}）";
         }
@@ -157,7 +190,7 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
             _controller = null;
             _client = null;
             IsConnected = false;
-            VirtualUserIndex = null;
+            _virtualUserIndex = null;
             _hasSubmitted = false;
         }
     }

@@ -877,17 +877,16 @@ public partial class MainWindow : Window
 
         string exePath = ResolveAppExePath();
         var status = HidHideService.QueryStatus(report.HidHideCliPath, exePath);
-        if (status.PresentPhysicalDevices.Count == 0)
-        {
-            MessageBox.Show(this, "未检测到已插入的物理手柄，请先插好手柄。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
 
         if (HidHideService.ApplyOneClickProtection(report.HidHideCliPath, exePath, status.PresentPhysicalDevices))
         {
             _runner.ReconnectVirtualController();
             RefreshDriverAndHidHideStatus();
             MessageBox.Show(this, "已开启防抢手柄保护并隐藏物理手柄。\n\n请【拔插一次物理手柄】或【重启游戏】，让游戏仅识别虚拟 Xbox 360 手柄。", "配置完成", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else if (status.PresentPhysicalDevices.Count == 0)
+        {
+            MessageBox.Show(this, "未检测到已插入的物理手柄（或 UAC 提权被取消）。请先插好手柄，或确认已安装并重启生效 HidHide 驱动。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 }

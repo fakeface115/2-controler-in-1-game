@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 
 namespace TwdHotseat.Core.Native;
@@ -27,6 +28,8 @@ public sealed record HidHideStatus(
 
 /// <summary>
 /// Wraps HidHideCLI.exe to inspect cloaking/whitelist status and perform one-click elevated setup.
+/// Note: HidHideCLI accepts only ONE command per invocation, so multi-step setup runs inside a single
+/// elevated PowerShell process (one UAC prompt).
 /// </summary>
 public static class HidHideService
 {
@@ -52,8 +55,7 @@ public static class HidHideService
             .Where(d => d.IsPresent && d.IsGamingDevice && !d.IsViGEmVirtual)
             .ToList();
 
-        // Fallback: HidHideCLI --dev-gaming can return empty/blocked when un-elevated or busy.
-        // Fall back to Win32 RawInput physical HID detection and convert to PnP instance paths.
+        // Fallback: HidHideCLI --dev-gaming can return empty when un-elevated.
         if (physicalDevices.Count == 0)
         {
             physicalDevices = DetectPhysicalDevicesViaRawInputFallback();
@@ -91,12 +93,6 @@ public static class HidHideService
         return list;
     }
 
-    /// <summary>
-    /// Converts a Win32 RawInput device path like
-    /// "\\?\HID#VID_045E&amp;PID_0B12&amp;IG_00#7&amp;1a2b3c&amp;0&amp;0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"
-    /// into a PnP Device Instance Path ("HID\VID_045E&amp;PID_0B12&amp;IG_00\7&amp;1a2b3c&amp;0&amp;0000")
-    /// accepted by HidHideCLI --dev-hide.
-    /// </summary>
     public static string? ConvertRawInputPathToInstancePath(string? rawInputPath)
     {
         if (string.IsNullOrWhiteSpace(rawInputPath))
@@ -116,17 +112,87 @@ public static class HidHideService
         return string.IsNullOrWhiteSpace(s) ? null : s;
     }
 
+    /// <summary>
+    /// Runs --dev-gaming (elevated), --app-reg, per-device --dev-hide, and --cloak-on as SEPARATE
+    /// HidHideCLI invocations inside a single elevated PowerShell session (only 1 UAC prompt).
+    /// </summary>
     public static bool ApplyOneClickProtection(string cliPath, string appExePath, IReadOnlyList<HidHideDeviceInfo> devicesToHide)
     {
-        var args = new List<string> { $"--app-reg \"{appExePath}\"" };
+        string escapedCli = cliPath.Replace("'", "''");
+        string escapedApp = appExePath.Replace("'", "''");
+
+        var fallbackLines = new StringBuilder();
         foreach (var dev in devicesToHide)
         {
-            if (!string.IsNullOrWhiteSpace(dev.DeviceInstancePath))
-                args.Add($"--dev-hide \"{dev.DeviceInstancePath}\"");
+            if (!string.IsNullOrWhiteSpace(dev.DeviceInstancePath) && !dev.IsViGEmVirtual)
+            {
+                string escapedPath = dev.DeviceInstancePath.Replace("'", "''");
+                fallbackLines.AppendLine($"    '{escapedPath}'");
+            }
         }
-        args.Add("--cloak-on");
 
-        return RunCliElevated(cliPath, string.Join(" ", args));
+        string script = $$"""
+$ErrorActionPreference = 'Continue'
+$cli = '{{escapedCli}}'
+$app = '{{escapedApp}}'
+$paths = @()
+
+try {
+    $raw = & $cli --dev-gaming 2>$null | Out-String
+    $idx = $raw.IndexOf('[')
+    if ($idx -ge 0) {
+        $groups = $raw.Substring($idx) | ConvertFrom-Json
+        foreach ($g in $groups) {
+            foreach ($d in $g.devices) {
+                if (-not $d.present -or -not $d.gamingDevice) { continue }
+                $c = [string]$d.baseContainerDeviceInstancePath
+                $p = [string]$d.product
+                $n = [string]$g.friendlyName
+                if ($c -match 'VIGEM|Nefarius' -or $c -like 'ROOT\*' -or $c -like 'SWD\VIGEM*' -or $p -match 'ViGEm' -or $n -match 'ViGEm') { continue }
+                if (-not [string]::IsNullOrWhiteSpace($d.deviceInstancePath)) {
+                    $paths += [string]$d.deviceInstancePath
+                }
+            }
+        }
+    }
+} catch {}
+
+if ($paths.Count -eq 0) {
+    $paths = @(
+{{fallbackLines}}
+    )
+}
+
+$paths = $paths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+if ($paths.Count -eq 0) { exit 3 }
+
+& $cli --app-reg "$app" | Out-Null
+foreach ($ip in $paths) {
+    & $cli --dev-hide "$ip" | Out-Null
+}
+& $cli --cloak-on | Out-Null
+exit 0
+""";
+
+        try
+        {
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            using var proc = Process.Start(new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -EncodedCommand {encoded}",
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            if (proc is null) return false;
+            proc.WaitForExit(15000);
+            return proc.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static bool SetCloakEnabled(string cliPath, bool enabled)
