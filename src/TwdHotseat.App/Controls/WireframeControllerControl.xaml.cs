@@ -89,8 +89,8 @@ public partial class WireframeControllerControl : UserControl
         FillRT.Background = provenance?.RightTriggerSource is int rts ? GetMorandiBrush(rts) : btnColorResolver(GamepadButtons.RightShoulder);
         TxtLT.Text = $"LT {ltPct}%";
         TxtRT.Text = $"RT {rtPct}%";
-        TxtLT.Foreground = ltPct > 45 ? Brushes.White : MutedText;
-        TxtRT.Foreground = rtPct > 45 ? Brushes.White : MutedText;
+        TxtLT.Foreground = ltPct > 0 ? CharcoalText : MutedText;
+        TxtRT.Foreground = rtPct > 0 ? CharcoalText : MutedText;
 
         // Left Stick Crosshair (center at Left=117, Top=99, +-14px deflection)
         double lx = (s.LeftThumbX / 32768.0) * 14.0;
@@ -159,7 +159,7 @@ public partial class WireframeControllerControl : UserControl
         if (activeFace.Count > 0)
         {
             var firstSrc = provenance.ButtonSources.Values.First();
-            ProvFace.Background = GetMorandiBrush(firstSrc);
+            ProvFace.BorderBrush = GetMorandiBrush(firstSrc);
             TxtProvFace.Text = string.Join(" · ", activeFace.Take(2));
             ProvFace.Visibility = Visibility.Visible;
         }
@@ -173,7 +173,7 @@ public partial class WireframeControllerControl : UserControl
     {
         if (sourcePlayer is int p)
         {
-            pill.Background = GetMorandiBrush(p);
+            pill.BorderBrush = GetMorandiBrush(p);
             txt.Text = $"{label} [{ResolveTag(p, playerNames)}]";
             pill.Visibility = Visibility.Visible;
         }

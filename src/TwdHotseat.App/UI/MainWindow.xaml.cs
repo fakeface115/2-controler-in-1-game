@@ -585,7 +585,7 @@ public partial class MainWindow : Window
         var outState = snap.VirtualOutput.Output;
         int ltPct = (int)Math.Round(outState.LeftTrigger / 255.0 * 100.0);
         int rtPct = (int)Math.Round(outState.RightTrigger / 255.0 * 100.0);
-        string btnLine = outState.Buttons == GamepadButtons.None ? "空载待命" : outState.Buttons.ToString();
+        string btnLine = FormatCompactButtons(outState.Buttons);
         TxtDigitalReadout.Text = $"LS ({outState.LeftThumbX / 328}, {outState.LeftThumbY / 328})   ·   RS ({outState.RightThumbX / 328}, {outState.RightThumbY / 328})\n" +
                                  $"LT {ltPct}%   ·   RT {rtPct}%\n" +
                                  btnLine;
@@ -629,6 +629,27 @@ public partial class MainWindow : Window
 
         // Timeline rendering (3 horizontal tracks over last 5000ms)
         RenderTimeline(snap.RecentTimelinePulses);
+    }
+
+    private static string FormatCompactButtons(GamepadButtons b)
+    {
+        if (b == GamepadButtons.None) return "空载待命";
+        var list = new List<string>(8);
+        if (b.HasFlag(GamepadButtons.A)) list.Add("A");
+        if (b.HasFlag(GamepadButtons.B)) list.Add("B");
+        if (b.HasFlag(GamepadButtons.X)) list.Add("X");
+        if (b.HasFlag(GamepadButtons.Y)) list.Add("Y");
+        if (b.HasFlag(GamepadButtons.LeftShoulder)) list.Add("LB");
+        if (b.HasFlag(GamepadButtons.RightShoulder)) list.Add("RB");
+        if (b.HasFlag(GamepadButtons.Back)) list.Add("View");
+        if (b.HasFlag(GamepadButtons.Start)) list.Add("Menu");
+        if (b.HasFlag(GamepadButtons.LeftThumb)) list.Add("L3");
+        if (b.HasFlag(GamepadButtons.RightThumb)) list.Add("R3");
+        if (b.HasFlag(GamepadButtons.DPadUp)) list.Add("↑");
+        if (b.HasFlag(GamepadButtons.DPadDown)) list.Add("↓");
+        if (b.HasFlag(GamepadButtons.DPadLeft)) list.Add("←");
+        if (b.HasFlag(GamepadButtons.DPadRight)) list.Add("→");
+        return list.Count == 0 ? "空载待命" : string.Join("  +  ", list);
     }
 
     private void RenderTimeline(IReadOnlyList<TimelinePulseItem> pulses)

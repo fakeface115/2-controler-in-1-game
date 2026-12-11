@@ -56,6 +56,8 @@ public partial class OverlayWindow : Window
     private long _voteExpiresAtMs;
     private bool _votesActive;
     private OverlayAnchor _anchor = OverlayAnchor.TopCenter;
+    private double _lastCustomLeft = -1;
+    private double _lastCustomTop = -1;
 
     public event Action<double, double>? CustomPositionCommitted;
 
@@ -75,7 +77,13 @@ public partial class OverlayWindow : Window
         {
             _hwnd = new WindowInteropHelper(this).Handle;
             ApplyClickThroughStyle(clickThrough: true);
-            ApplyAnchorPosition(_anchor, -1, -1);
+            ApplyAnchorPosition(_anchor, _lastCustomLeft, _lastCustomTop);
+        };
+
+        SizeChanged += (_, _) =>
+        {
+            if (IsLoaded)
+                ApplyAnchorPosition(_anchor, _lastCustomLeft, _lastCustomTop);
         };
     }
 
@@ -121,12 +129,16 @@ public partial class OverlayWindow : Window
     public void ApplyAnchorPosition(OverlayAnchor anchor, double customLeft, double customTop)
     {
         _anchor = anchor;
+        _lastCustomLeft = customLeft;
+        _lastCustomTop = customTop;
         var area = SystemParameters.WorkArea;
+        double w = ActualWidth > 0 ? ActualWidth : 200.0;
+        double h = ActualHeight > 0 ? ActualHeight : 44.0;
 
         switch (anchor)
         {
             case OverlayAnchor.TopCenter:
-                Left = area.Left + (area.Width - Width) / 2.0;
+                Left = area.Left + (area.Width - w) / 2.0;
                 Top = area.Top + 12.0;
                 SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Center);
                 break;
@@ -136,24 +148,24 @@ public partial class OverlayWindow : Window
                 SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Left);
                 break;
             case OverlayAnchor.TopRight:
-                Left = area.Right - Width - EdgeMargin;
+                Left = area.Right - w - EdgeMargin;
                 Top = area.Top + EdgeMargin;
                 SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Right);
                 break;
             case OverlayAnchor.BottomLeft:
                 Left = area.Left + EdgeMargin;
-                Top = area.Bottom - Height - EdgeMargin;
+                Top = area.Bottom - h - EdgeMargin;
                 SetStackAlignment(VerticalAlignment.Bottom, HorizontalAlignment.Left);
                 break;
             case OverlayAnchor.Custom when customLeft >= 0 && customTop >= 0:
-                Left = Math.Clamp(customLeft, area.Left, area.Right - Width);
-                Top = Math.Clamp(customTop, area.Top, area.Bottom - Height);
+                Left = Math.Clamp(customLeft, area.Left, Math.Max(area.Left, area.Right - w));
+                Top = Math.Clamp(customTop, area.Top, Math.Max(area.Top, area.Bottom - h));
                 SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Center);
                 break;
             case OverlayAnchor.BottomRight:
             default:
-                Left = area.Right - Width - EdgeMargin;
-                Top = area.Bottom - Height - EdgeMargin;
+                Left = area.Right - w - EdgeMargin;
+                Top = area.Bottom - h - EdgeMargin;
                 SetStackAlignment(VerticalAlignment.Bottom, HorizontalAlignment.Right);
                 break;
         }

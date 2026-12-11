@@ -116,6 +116,7 @@
 
                         <!-- 顶部折叠切换钮 -->
                         <Button x:Name="BtnToggleSidebar"
+                                Style="{x:Null}"
                                 Grid.Row="0"
                                 Height="34"
                                 Margin="0,0,0,10"
@@ -180,7 +181,7 @@
                                          Checked="PageNav_Checked" />
                             <RadioButton x:Name="RadNavStudio"
                                          Style="{StaticResource SidebarNavRadio}"
-                                         Tag="{x:Static ui:SymbolRegular.FolderMultiple20}"
+                                         Tag="{x:Static ui:SymbolRegular.Folder20}"
                                          Content="档案与悬浮窗"
                                          ToolTip="游戏配置方案、HUD 位置与 5s 脉冲流"
                                          Checked="PageNav_Checked" />
@@ -327,14 +328,14 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
                                         <StackPanel Grid.Row="0">
-                                            <Grid>
+                                            <Grid MinHeight="26">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Border Background="{DynamicResource TokenBadgeBg1}" CornerRadius="5" Padding="7,2">
-                                                        <TextBlock Text="1P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TokenBadgeFg1}" />
+                                                    <Border Background="{DynamicResource TokenBadgeBg1}" CornerRadius="5" Height="22" Padding="7,0" VerticalAlignment="Center">
+                                                        <TextBlock Text="1P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TokenBadgeFg1}" VerticalAlignment="Center" />
                                                     </Border>
-                                                    <TextBox x:Name="TxtNick1" Style="{StaticResource LinearTextBox}" Text="1P" Width="74" Margin="8,0,6,0" FontSize="11.5" TextChanged="PlayerConfig_Changed" />
-                                                    <Border x:Name="TokenBadge1" Background="{DynamicResource StatusSuccessBg}" CornerRadius="5" Padding="7,2" Visibility="Visible">
-                                                        <TextBlock Text="控场" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource StatusSuccessFg}" />
+                                                    <TextBox x:Name="TxtNick1" Style="{StaticResource LinearTextBox}" Text="1P" Width="74" Height="24" Padding="7,0" Margin="8,0,6,0" FontSize="11.5" TextChanged="PlayerConfig_Changed" />
+                                                    <Border x:Name="TokenBadge1" Background="{DynamicResource StatusSuccessBg}" CornerRadius="5" Height="22" Padding="7,0" Visibility="Visible" VerticalAlignment="Center">
+                                                        <TextBlock Text="控场" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource StatusSuccessFg}" VerticalAlignment="Center" />
                                                     </Border>
                                                 </StackPanel>
                                                 <TextBlock x:Name="TxtMeta1" HorizontalAlignment="Right" VerticalAlignment="Center" Text="--" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" />
@@ -360,14 +361,14 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
                                         <StackPanel Grid.Row="0">
-                                            <Grid>
+                                            <Grid MinHeight="26">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Border Background="{DynamicResource TokenBadgeBg2}" CornerRadius="5" Padding="7,2">
-                                                        <TextBlock Text="2P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TokenBadgeFg2}" />
+                                                    <Border Background="{DynamicResource TokenBadgeBg2}" CornerRadius="5" Height="22" Padding="7,0" VerticalAlignment="Center">
+                                                        <TextBlock Text="2P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TokenBadgeFg2}" VerticalAlignment="Center" />
                                                     </Border>
-                                                    <TextBox x:Name="TxtNick2" Style="{StaticResource LinearTextBox}" Text="2P" Width="74" Margin="8,0,6,0" FontSize="11.5" TextChanged="PlayerConfig_Changed" />
-                                                    <Border x:Name="TokenBadge2" Background="{DynamicResource StatusSuccessBg}" CornerRadius="5" Padding="7,2" Visibility="Collapsed">
-                                                        <TextBlock Text="控场" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource StatusSuccessFg}" />
+                                                    <TextBox x:Name="TxtNick2" Style="{StaticResource LinearTextBox}" Text="2P" Width="74" Height="24" Padding="7,0" Margin="8,0,6,0" FontSize="11.5" TextChanged="PlayerConfig_Changed" />
+                                                    <Border x:Name="TokenBadge2" Background="{DynamicResource StatusSuccessBg}" CornerRadius="5" Height="22" Padding="7,0" Visibility="Collapsed" VerticalAlignment="Center">
+                                                        <TextBlock Text="控场" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource StatusSuccessFg}" VerticalAlignment="Center" />
                                                     </Border>
                                                 </StackPanel>
                                                 <TextBlock x:Name="TxtMeta2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="--" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" />
@@ -393,14 +394,14 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
                                         <StackPanel Grid.Row="0">
-                                            <Grid>
+                                            <Grid MinHeight="26">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Border Background="{DynamicResource TokenBadgeBg3}" CornerRadius="5" Padding="7,2">
-                                                        <TextBlock Text="3P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TokenBadgeFg3}" />
+                                                    <Border Background="{DynamicResource TokenBadgeBg3}" CornerRadius="5" Height="22" Padding="7,0" VerticalAlignment="Center">
+                                                        <TextBlock Text="3P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TokenBadgeFg3}" VerticalAlignment="Center" />
                                                     </Border>
-                                                    <TextBox x:Name="TxtNick3" Style="{StaticResource LinearTextBox}" Text="3P" Width="74" Margin="8,0,6,0" FontSize="11.5" TextChanged="PlayerConfig_Changed" />
-                                                    <Border x:Name="TokenBadge3" Background="{DynamicResource StatusSuccessBg}" CornerRadius="5" Padding="7,2" Visibility="Collapsed">
-                                                        <TextBlock Text="控场" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource StatusSuccessFg}" />
+                                                    <TextBox x:Name="TxtNick3" Style="{StaticResource LinearTextBox}" Text="3P" Width="74" Height="24" Padding="7,0" Margin="8,0,6,0" FontSize="11.5" TextChanged="PlayerConfig_Changed" />
+                                                    <Border x:Name="TokenBadge3" Background="{DynamicResource StatusSuccessBg}" CornerRadius="5" Height="22" Padding="7,0" Visibility="Collapsed" VerticalAlignment="Center">
+                                                        <TextBlock Text="控场" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource StatusSuccessFg}" VerticalAlignment="Center" />
                                                     </Border>
                                                 </StackPanel>
                                                 <TextBlock x:Name="TxtMeta3" HorizontalAlignment="Right" VerticalAlignment="Center" Text="--" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" />
@@ -425,7 +426,7 @@
                         <ScrollViewer.RenderTransform>
                             <TranslateTransform x:Name="PageModesOffset" Y="10" />
                         </ScrollViewer.RenderTransform>
-                        <StackPanel MaxWidth="820" HorizontalAlignment="Left">
+                        <StackPanel MaxWidth="1040" HorizontalAlignment="Stretch">
                             <TextBlock Style="{StaticResource SectionTitleText}" Text="热座与防抢" />
                             <TextBlock Style="{StaticResource SectionSubText}" Text="控制多人协作接管方式，并自动隔离物理手柄以防止游戏识别双倍输入" Margin="0,4,0,22" />
 
@@ -468,7 +469,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <ui:SymbolIcon Grid.Column="0" Symbol="ShieldLock20" FontSize="18" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="防抢独占保护 (HidHide)" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
                                             <Border x:Name="BadgeHidHideState" Background="{DynamicResource StatusSuccessBg}" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center">
@@ -492,7 +493,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <ui:SymbolIcon Grid.Column="0" Symbol="LockClosed20" FontSize="18" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
                                         <TextBlock Text="防连丢冷却保护" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
                                         <TextBlock Text="接棒后锁定 3 秒（且至少有一次有效操作）才允许再次传递控制权" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,3,0,0" />
                                     </StackPanel>
@@ -508,7 +509,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <ui:SymbolIcon Grid.Column="0" Symbol="Pulse20" FontSize="18" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
                                         <TextBlock Text="接棒触觉震动提醒" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
                                         <TextBlock Text="当控制权流转到下一位玩家时，向其手柄发送强力双脉冲震动" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,3,0,0" />
                                     </StackPanel>
@@ -559,7 +560,7 @@
                         <ScrollViewer.RenderTransform>
                             <TranslateTransform x:Name="PageRulesOffset" Y="10" />
                         </ScrollViewer.RenderTransform>
-                        <StackPanel MaxWidth="820" HorizontalAlignment="Left">
+                        <StackPanel MaxWidth="1040" HorizontalAlignment="Stretch">
                             <TextBlock Style="{StaticResource SectionTitleText}" Text="剧情投票引擎" />
                             <TextBlock Style="{StaticResource SectionSubText}" Text="针对关键对话选项开启锁票窗口，全员投完立即结算执行" Margin="0,4,0,22" />
 
@@ -594,10 +595,10 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="170" />
+                                            <ColumnDefinition Width="188" />
                                         </Grid.ColumnDefinitions>
                                         <ui:SymbolIcon Grid.Column="0" Symbol="Keyboard20" FontSize="18" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
                                             <TextBlock Text="开投按键" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
                                             <TextBlock Text="按下手柄上指定的按键或组合立即冻结输入并弹出投票窗" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,3,0,0" />
                                         </StackPanel>
@@ -610,10 +611,10 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="170" />
+                                            <ColumnDefinition Width="188" />
                                         </Grid.ColumnDefinitions>
                                         <ui:SymbolIcon Grid.Column="0" Symbol="ShieldCheckmark20" FontSize="18" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
                                             <TextBlock Text="发起投票权限" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
                                             <TextBlock Text="决定仅控场玩家可开投，还是允许全员发起（含 8 秒防刷限制）" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,3,0,0" />
                                         </StackPanel>
@@ -626,10 +627,10 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="170" />
+                                            <ColumnDefinition Width="188" />
                                         </Grid.ColumnDefinitions>
                                         <ui:SymbolIcon Grid.Column="0" Symbol="ArrowSwap20" FontSize="18" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
                                             <TextBlock Text="平票裁决策略" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
                                             <TextBlock Text="多选项得票相同时系统自动选取胜出按键的裁决方式" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,3,0,0" />
                                         </StackPanel>
@@ -686,7 +687,7 @@
                         <ScrollViewer.RenderTransform>
                             <TranslateTransform x:Name="PageStudioOffset" Y="10" />
                         </ScrollViewer.RenderTransform>
-                        <StackPanel MaxWidth="820" HorizontalAlignment="Left">
+                        <StackPanel MaxWidth="1040" HorizontalAlignment="Stretch">
                             <TextBlock Style="{StaticResource SectionTitleText}" Text="档案与悬浮窗" />
                             <TextBlock Style="{StaticResource SectionSubText}" Text="按不同游戏管理配置方案，自定义悬浮窗停靠与查看实时脉冲轨迹" Margin="0,4,0,22" />
 
@@ -698,8 +699,8 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <ui:SymbolIcon Grid.Column="0" Symbol="FolderMultiple20" FontSize="18" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <ui:SymbolIcon Grid.Column="0" Symbol="Folder20" FontSize="18" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="游戏配置方案" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
                                             <TextBlock x:Name="TxtSaveIndicator" Text="已自动保存" FontSize="11" Foreground="{DynamicResource StatusSuccessFg}" VerticalAlignment="Center" Margin="10,0,0,0" />
@@ -707,7 +708,7 @@
                                         <TextBlock Text="针对不同游戏保留专属热座规则、死区与玩家称呼" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,3,0,0" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <ComboBox x:Name="CmbProfile" Style="{StaticResource LinearComboBox}" Width="165" SelectionChanged="CmbProfile_SelectionChanged" />
+                                        <ComboBox x:Name="CmbProfile" Style="{StaticResource LinearComboBox}" Width="188" SelectionChanged="CmbProfile_SelectionChanged" />
                                         <Button x:Name="BtnSaveProfileAs" Style="{StaticResource SecondaryButton}" Content="另存" Margin="8,0,0,0" Click="BtnSaveProfileAs_Click" />
                                         <Button x:Name="BtnDeleteProfile" Style="{StaticResource SecondaryButton}" Content="删除" Margin="6,0,0,0" Click="BtnDeleteProfile_Click" />
                                     </StackPanel>
@@ -738,7 +739,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <ui:SymbolIcon Grid.Column="0" Symbol="Window20" FontSize="18" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="游戏内极简悬浮窗" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
                                             <Border Style="{StaticResource KeycapBadge}" Margin="10,0,0,0">
@@ -759,10 +760,10 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="190" />
+                                        <ColumnDefinition Width="188" />
                                     </Grid.ColumnDefinitions>
                                     <ui:SymbolIcon Grid.Column="0" Symbol="CompassNorthwest20" FontSize="18" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,20,0">
                                         <TextBlock Text="屏幕停靠锚点" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
                                         <TextBlock Text="选择悬浮窗默认吸附在顶部居中灵动岛或屏幕四角" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,3,0,0" />
                                     </StackPanel>
@@ -791,12 +792,19 @@
                                 </StackPanel>
                             </Expander>
 
-                            <!-- 5 秒实时输入轨迹 (纯凹陷槽，不套双层边框) -->
-                            <TextBlock Style="{StaticResource MicroCategoryLabel}" Text="TELEMETRY · 5-SECOND INPUT STREAM" Margin="2,0,0,8" />
-                            <Border Style="{StaticResource RecessedWell}" Height="116" Padding="0" ClipToBounds="True">
+                            <!-- 5 秒实时输入轨迹 (带硬件示波器刻度线) -->
+                            <Grid Margin="2,0,2,8">
+                                <TextBlock Style="{StaticResource MicroCategoryLabel}" Text="TELEMETRY · 5-SECOND INPUT STREAM" VerticalAlignment="Center" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock Text="-5.0s" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{DynamicResource TextMuted}" Margin="0,0,48,0" />
+                                    <TextBlock Text="-2.5s" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{DynamicResource TextMuted}" Margin="0,0,48,0" />
+                                    <TextBlock Text="LIVE" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource StatusSuccessFg}" />
+                                </StackPanel>
+                            </Grid>
+                            <Border Style="{StaticResource RecessedWell}" Height="120" Padding="0" ClipToBounds="True">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="40" />
+                                        <ColumnDefinition Width="42" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <UniformGrid Grid.Column="0" Rows="3" Columns="1" Background="#08FFFFFF">
@@ -804,7 +812,17 @@
                                         <TextBlock Text="2P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TokenBadgeFg2}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         <TextBlock Text="3P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TokenBadgeFg3}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </UniformGrid>
-                                    <Canvas x:Name="TimelineCanvas" Grid.Column="1" />
+                                    <Grid Grid.Column="1">
+                                        <!-- Faint lane dividers for oscilloscope clarity -->
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <Border Grid.Row="0" BorderBrush="#0CFFFFFF" BorderThickness="0,0,0,1" />
+                                        <Border Grid.Row="1" BorderBrush="#0CFFFFFF" BorderThickness="0,0,0,1" />
+                                        <Canvas x:Name="TimelineCanvas" Grid.RowSpan="3" />
+                                    </Grid>
                                 </Grid>
                             </Border>
                         </StackPanel>
