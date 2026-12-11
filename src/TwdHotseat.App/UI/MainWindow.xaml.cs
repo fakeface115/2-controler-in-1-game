@@ -887,7 +887,7 @@ public partial class MainWindow : Window
         {
             _runner.ReconnectVirtualController();
             RefreshDriverAndHidHideStatus();
-            MessageBox.Show(this, "已开启防抢手柄保护并隐藏物理手柄，游戏将只识别虚拟 Xbox 360 手柄。", "配置完成", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "已开启防抢手柄保护并隐藏物理手柄。\n\n请【拔插一次物理手柄】或【重启游戏】，让游戏仅识别虚拟 Xbox 360 手柄。", "配置完成", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 }

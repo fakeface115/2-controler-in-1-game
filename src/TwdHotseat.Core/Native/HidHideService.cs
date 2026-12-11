@@ -52,7 +52,68 @@ public static class HidHideService
             .Where(d => d.IsPresent && d.IsGamingDevice && !d.IsViGEmVirtual)
             .ToList();
 
+        // Fallback: HidHideCLI --dev-gaming can return empty/blocked when un-elevated or busy.
+        // Fall back to Win32 RawInput physical HID detection and convert to PnP instance paths.
+        if (physicalDevices.Count == 0)
+        {
+            physicalDevices = DetectPhysicalDevicesViaRawInputFallback();
+        }
+
         return new HidHideStatus(true, cloakOn, whitelisted, physicalDevices, hiddenSet);
+    }
+
+    public static List<HidHideDeviceInfo> DetectPhysicalDevicesViaRawInputFallback()
+    {
+        var list = new List<HidHideDeviceInfo>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var dev in ControllerDetector.DetectPhysicalHidControllers())
+        {
+            if (dev.IsVirtualViGEm)
+                continue;
+
+            string? instancePath = ConvertRawInputPathToInstancePath(dev.DevicePath);
+            if (string.IsNullOrWhiteSpace(instancePath) || !seen.Add(instancePath))
+                continue;
+
+            if (IsVirtualViGEmDevice(instancePath, dev.DisplayName))
+                continue;
+
+            list.Add(new HidHideDeviceInfo(
+                FriendlyName: dev.DisplayName,
+                DeviceInstancePath: instancePath,
+                BaseContainerPath: string.Empty,
+                IsPresent: true,
+                IsGamingDevice: true,
+                IsViGEmVirtual: false));
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// Converts a Win32 RawInput device path like
+    /// "\\?\HID#VID_045E&amp;PID_0B12&amp;IG_00#7&amp;1a2b3c&amp;0&amp;0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"
+    /// into a PnP Device Instance Path ("HID\VID_045E&amp;PID_0B12&amp;IG_00\7&amp;1a2b3c&amp;0&amp;0000")
+    /// accepted by HidHideCLI --dev-hide.
+    /// </summary>
+    public static string? ConvertRawInputPathToInstancePath(string? rawInputPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawInputPath))
+            return null;
+
+        string s = rawInputPath.Trim();
+        if (s.StartsWith(@"\\?\", StringComparison.Ordinal))
+            s = s[4..];
+        else if (s.StartsWith(@"\\.\"))
+            s = s[4..];
+
+        int guidIdx = s.IndexOf("#{", StringComparison.Ordinal);
+        if (guidIdx > 0)
+            s = s[..guidIdx];
+
+        s = s.Replace('#', '\\').Trim('\\');
+        return string.IsNullOrWhiteSpace(s) ? null : s;
     }
 
     public static bool ApplyOneClickProtection(string cliPath, string appExePath, IReadOnlyList<HidHideDeviceInfo> devicesToHide)
@@ -171,9 +232,15 @@ public static class HidHideService
             };
             proc.Start();
             proc.StandardInput.Close();
-            string output = proc.StandardOutput.ReadToEnd();
-            proc.WaitForExit(2500);
-            return output;
+
+            var readTask = proc.StandardOutput.ReadToEndAsync();
+            if (!proc.WaitForExit(2500))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                return string.Empty;
+            }
+
+            return readTask.Wait(500) ? readTask.Result : string.Empty;
         }
         catch
         {
