@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace TwdHotseat.Core.Native;
 
@@ -31,8 +32,32 @@ public sealed record HidHideStatus(
 /// Note: HidHideCLI accepts only ONE command per invocation, so multi-step setup runs inside a single
 /// elevated PowerShell process (one UAC prompt).
 /// </summary>
-public static class HidHideService
+public static partial class HidHideService
 {
+    [GeneratedRegex(@"""present""\s*:", RegexOptions.IgnoreCase)]
+    private static partial Regex PresentBlockRegex();
+
+    [GeneratedRegex(@"""friendlyName""\s*:\s*""((?:[^""\\]|\\.)*)""", RegexOptions.IgnoreCase)]
+    private static partial Regex FriendlyNameRegex();
+
+    [GeneratedRegex(@"""present""\s*:\s*(true|false)", RegexOptions.IgnoreCase)]
+    private static partial Regex PresentBoolRegex();
+
+    [GeneratedRegex(@"""gamingDevice""\s*:\s*(true|false)", RegexOptions.IgnoreCase)]
+    private static partial Regex GamingBoolRegex();
+
+    [GeneratedRegex(@"""symbolicLink""\s*:\s*""((?:[^""\\]|\\.)*)""", RegexOptions.IgnoreCase)]
+    private static partial Regex SymbolicLinkRegex();
+
+    [GeneratedRegex(@"""product""\s*:\s*""((?:[^""\\]|\\.)*)""", RegexOptions.IgnoreCase)]
+    private static partial Regex ProductRegex();
+
+    [GeneratedRegex(@"""deviceInstancePath""\s*:\s*""((?:[^""\\]|\\.)*)""", RegexOptions.IgnoreCase)]
+    private static partial Regex DeviceInstancePathRegex();
+
+    [GeneratedRegex(@"""baseContainerDeviceInstancePath""\s*:\s*""((?:[^""\\]|\\.)*)""", RegexOptions.IgnoreCase)]
+    private static partial Regex BaseContainerPathRegex();
+
     public static HidHideStatus QueryStatus(string? cliPath, string appExePath)
     {
         if (string.IsNullOrEmpty(cliPath) || !File.Exists(cliPath))
@@ -51,17 +76,21 @@ public static class HidHideService
         var hiddenSet = ParseDeviceListOutput(hiddenOut);
 
         string gamingJson = RunCliReadOnly(cliPath, "--dev-gaming");
-        var physicalDevices = ParseGamingDevicesJson(gamingJson)
-            .Where(d => d.IsPresent && d.IsGamingDevice && !d.IsViGEmVirtual)
-            .ToList();
+        var fromCli = ParseGamingDevicesJson(gamingJson)
+            .Where(d => d.IsPresent && d.IsGamingDevice && !d.IsViGEmVirtual && !string.IsNullOrWhiteSpace(d.DeviceInstancePath));
 
-        // Fallback: HidHideCLI --dev-gaming can return empty when un-elevated.
-        if (physicalDevices.Count == 0)
+        var rawFallback = DetectPhysicalDevicesViaRawInputFallback();
+
+        var merged = new List<HidHideDeviceInfo>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var d in fromCli.Concat(rawFallback))
         {
-            physicalDevices = DetectPhysicalDevicesViaRawInputFallback();
+            if (seen.Add(d.DeviceInstancePath))
+                merged.Add(d);
         }
 
-        return new HidHideStatus(true, cloakOn, whitelisted, physicalDevices, hiddenSet);
+        return new HidHideStatus(true, cloakOn, whitelisted, merged, hiddenSet);
     }
 
     public static List<HidHideDeviceInfo> DetectPhysicalDevicesViaRawInputFallback()
@@ -101,7 +130,7 @@ public static class HidHideService
         string s = rawInputPath.Trim();
         if (s.StartsWith(@"\\?\", StringComparison.Ordinal))
             s = s[4..];
-        else if (s.StartsWith(@"\\.\"))
+        else if (s.StartsWith(@"\\.\", StringComparison.Ordinal))
             s = s[4..];
 
         int guidIdx = s.IndexOf("#{", StringComparison.Ordinal);
@@ -109,12 +138,13 @@ public static class HidHideService
             s = s[..guidIdx];
 
         s = s.Replace('#', '\\').Trim('\\');
-        return string.IsNullOrWhiteSpace(s) ? null : s;
+        return string.IsNullOrWhiteSpace(s) ? null : s.ToUpperInvariant();
     }
 
     /// <summary>
-    /// Runs --dev-gaming (elevated), --app-reg, per-device --dev-hide, and --cloak-on as SEPARATE
-    /// HidHideCLI invocations inside a single elevated PowerShell session (only 1 UAC prompt).
+    /// Discovers physical HID game controllers via native Windows PnP (Get-PnpDevice + DEVPKEY_Device_Parent,
+    /// avoiding HidHideCLI --dev-gaming which truncates non-ASCII Chinese descriptions), then runs
+    /// --app-reg, per-device --dev-hide, and --cloak-on in one elevated PowerShell session (1 UAC prompt).
     /// </summary>
     public static bool ApplyOneClickProtection(string cliPath, string appExePath, IReadOnlyList<HidHideDeviceInfo> devicesToHide)
     {
@@ -138,32 +168,24 @@ $app = '{{escapedApp}}'
 $paths = @()
 
 try {
-    $raw = & $cli --dev-gaming 2>$null | Out-String
-    $idx = $raw.IndexOf('[')
-    if ($idx -ge 0) {
-        $groups = $raw.Substring($idx) | ConvertFrom-Json
-        foreach ($g in $groups) {
-            foreach ($d in $g.devices) {
-                if (-not $d.present -or -not $d.gamingDevice) { continue }
-                $c = [string]$d.baseContainerDeviceInstancePath
-                $p = [string]$d.product
-                $n = [string]$g.friendlyName
-                if ($c -match 'VIGEM|Nefarius' -or $c -like 'ROOT\*' -or $c -like 'SWD\VIGEM*' -or $p -match 'ViGEm' -or $n -match 'ViGEm') { continue }
-                if (-not [string]::IsNullOrWhiteSpace($d.deviceInstancePath)) {
-                    $paths += [string]$d.deviceInstancePath
-                }
-            }
-        }
+    $hids = Get-PnpDevice -Class HIDClass -Status OK -ErrorAction SilentlyContinue |
+        Where-Object { $_.FriendlyName -match '游戏控制器|game controller|XINPUT|Gamepad|Joystick|DualSense|DualShock|Pro Controller' }
+    foreach ($dev in $hids) {
+        $id = [string]$dev.InstanceId
+        if ([string]::IsNullOrWhiteSpace($id)) { continue }
+        $parent = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue).Data
+        $pStr = [string]$parent
+        if ($pStr -match 'VIGEM|Nefarius' -or $pStr -like 'ROOT\*' -or $pStr -like 'SWD\VIGEM*') { continue }
+        if ($id -match 'VIGEM|Nefarius' -or $id -like 'ROOT\*' -or $id -like 'SWD\VIGEM*') { continue }
+        $paths += $id
     }
 } catch {}
 
-if ($paths.Count -eq 0) {
-    $paths = @(
+$paths += @(
 {{fallbackLines}}
-    )
-}
+)
 
-$paths = $paths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+$paths = $paths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() } | Select-Object -Unique
 if ($paths.Count -eq 0) { exit 3 }
 
 & $cli --app-reg "$app" | Out-Null
@@ -186,7 +208,7 @@ exit 0
                 WindowStyle = ProcessWindowStyle.Hidden
             });
             if (proc is null) return false;
-            proc.WaitForExit(15000);
+            proc.WaitForExit(60000);
             return proc.ExitCode == 0;
         }
         catch
@@ -247,20 +269,82 @@ exit 0
                     string instancePath = dev.TryGetProperty("deviceInstancePath", out var ip) ? (ip.GetString() ?? "") : "";
                     string containerPath = dev.TryGetProperty("baseContainerDeviceInstancePath", out var cp) ? (cp.GetString() ?? "") : "";
                     string product = dev.TryGetProperty("product", out var pd) ? (pd.GetString() ?? "") : "";
+                    string symLink = dev.TryGetProperty("symbolicLink", out var sl) ? (sl.GetString() ?? "") : "";
+
+                    if (string.IsNullOrWhiteSpace(instancePath) && !string.IsNullOrWhiteSpace(symLink))
+                        instancePath = ConvertRawInputPathToInstancePath(symLink) ?? "";
 
                     string name = !string.IsNullOrWhiteSpace(product) ? product : groupName;
-                    bool isViGEm = IsVirtualViGEmDevice(containerPath, name);
+                    bool isViGEm = IsVirtualViGEmDevice(containerPath, name) || IsVirtualViGEmDevice(instancePath, name);
 
                     list.Add(new HidHideDeviceInfo(name, instancePath, containerPath, present, gaming, isViGEm));
                 }
             }
+            return list;
         }
         catch
         {
-            // Ignore malformed CLI output
+            // Fallback for HidHideCLI truncated non-ASCII JSON on Chinese Windows
+            return ParseTruncatedGamingDevices(trimmed);
+        }
+    }
+
+    private static List<HidHideDeviceInfo> ParseTruncatedGamingDevices(string trimmed)
+    {
+        var list = new List<HidHideDeviceInfo>();
+        var presentMatches = PresentBlockRegex().Matches(trimmed);
+        if (presentMatches.Count == 0) return list;
+
+        var friendlyMatches = FriendlyNameRegex().Matches(trimmed);
+
+        for (int i = 0; i < presentMatches.Count; i++)
+        {
+            int start = presentMatches[i].Index;
+            int end = (i + 1 < presentMatches.Count) ? presentMatches[i + 1].Index : trimmed.Length;
+            string block = trimmed[start..end];
+
+            string groupName = "";
+            for (int f = friendlyMatches.Count - 1; f >= 0; f--)
+            {
+                if (friendlyMatches[f].Index < start)
+                {
+                    groupName = UnescapeJsonString(friendlyMatches[f].Groups[1].Value);
+                    break;
+                }
+            }
+
+            var prMatch = PresentBoolRegex().Match(block);
+            bool present = prMatch.Success && prMatch.Groups[1].Value.Equals("true", StringComparison.OrdinalIgnoreCase);
+
+            var gdMatch = GamingBoolRegex().Match(block);
+            bool gaming = gdMatch.Success && gdMatch.Groups[1].Value.Equals("true", StringComparison.OrdinalIgnoreCase);
+
+            string symLink = UnescapeJsonString(SymbolicLinkRegex().Match(block).Groups[1].Value);
+            string product = UnescapeJsonString(ProductRegex().Match(block).Groups[1].Value);
+            string instancePath = UnescapeJsonString(DeviceInstancePathRegex().Match(block).Groups[1].Value);
+            string containerPath = UnescapeJsonString(BaseContainerPathRegex().Match(block).Groups[1].Value);
+
+            if (string.IsNullOrWhiteSpace(instancePath) && !string.IsNullOrWhiteSpace(symLink))
+            {
+                instancePath = ConvertRawInputPathToInstancePath(symLink) ?? string.Empty;
+            }
+
+            if (string.IsNullOrWhiteSpace(instancePath))
+                continue;
+
+            string name = !string.IsNullOrWhiteSpace(product) ? product : groupName;
+            bool isViGEm = IsVirtualViGEmDevice(containerPath, name) || IsVirtualViGEmDevice(instancePath, name);
+
+            list.Add(new HidHideDeviceInfo(name, instancePath, containerPath, present, gaming, isViGEm));
         }
 
         return list;
+    }
+
+    private static string UnescapeJsonString(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        return value.Replace(@"\\", @"\").Replace(@"\""", @"""");
     }
 
     public static bool IsVirtualViGEmDevice(string? baseContainerPath, string? productName)

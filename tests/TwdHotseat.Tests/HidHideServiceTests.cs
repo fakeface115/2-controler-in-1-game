@@ -1,0 +1,81 @@
+using TwdHotseat.Core.Native;
+using Xunit;
+
+namespace TwdHotseat.Tests;
+
+public class HidHideServiceTests
+{
+    [Fact]
+    public void ParseGamingDevicesJson_TruncatedChineseWindowsOutput_RecoversBothPhysicalControllers()
+    {
+        // Simulates real HidHideCLI --dev-gaming output on Chinese Windows where non-ASCII
+        // "XINPUT 兼容的 HID 设备" truncates mid-stream right at "description" : "XINPUT
+        const string truncatedJson = """
+[
+  {
+    "friendlyName" : "Controller (Flydigi VADER3)",
+    "devices" : [
+      {
+        "present" : true,
+        "gamingDevice" : true,
+        "symbolicLink" : "\\\\?\\hid#vid_045e&pid_028e&ig_00#7&3693a0c&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+        "vendor" : "",
+        "product" : "Controller (Flydigi VADER3)",
+        "serialNumber" : "",
+        "usage" : "Gamepad",
+        "description" : "HID-compliant game controller",
+        "deviceInstancePath" : "HID\\VID_045E&PID_028E&IG_00\\7&3693a0c&0&0000",
+        "baseContainerDeviceInstancePath" : "USB\\VID_045E&PID_028E\\FLYDIGI_VADER3",
+        "baseContainerClassGuid" : "{D61CA365-5AF4-4486-998B-9DB4734C6CA3}",
+        "baseContainerDeviceCount" : 1
+      },
+      {
+        "present" : false,
+        "gamingDevice" : false,
+        "symbolicLink" : "\\\\?\\hid#vid_045e&pid_028e&ig_03#3&1c9c56e4&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+        "usage" : "absent"
+      }
+    ]
+  },
+  {
+    "friendlyName" : "Controller (Xbox 360 For Windows)",
+    "devices" : [
+      {
+        "present" : true,
+        "gamingDevice" : true,
+        "symbolicLink" : "\\\\?\\hid#vid_045e&pid_028e&ig_00#9&1234abcd&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+        "product" : "ViGEm Virtual Xbox 360 Controller",
+        "deviceInstancePath" : "HID\\VID_045E&PID_028E&IG_00\\9&1234ABCD&0&0000",
+        "baseContainerDeviceInstancePath" : "SWD\\VIGEM\\{00000000-0000-0000-0000-000000000000}"
+      }
+    ]
+  },
+  {
+    "friendlyName" : "Controller (Xbox One For Windows)",
+    "devices" : [
+      {
+        "present" : true,
+        "gamingDevice" : true,
+        "symbolicLink" : "\\\\?\\hid#vid_045e&pid_02ff&ig_00#8&49d9237&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+        "vendor" : "",
+        "product" : "Controller (Xbox One For Windows)",
+        "serialNumber" : "",
+        "usage" : "Gamepad",
+        "description" : "XINPUT
+""";
+
+        var parsed = HidHideService.ParseGamingDevicesJson(truncatedJson);
+
+        var physical = parsed
+            .Where(d => d.IsPresent && d.IsGamingDevice && !d.IsViGEmVirtual)
+            .Select(d => d.DeviceInstancePath)
+            .ToList();
+
+        Assert.Equal(2, physical.Count);
+        Assert.Contains(physical, p => p.Equals(@"HID\VID_045E&PID_028E&IG_00\7&3693a0c&0&0000", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(physical, p => p.Equals(@"HID\VID_045E&PID_02FF&IG_00\8&49d9237&0&0000", StringComparison.OrdinalIgnoreCase));
+
+        // Ensure ViGEm virtual entry is properly flagged so it is never hidden
+        Assert.Contains(parsed, d => d.IsViGEmVirtual && d.DeviceInstancePath.Contains("1234ABCD", StringComparison.OrdinalIgnoreCase));
+    }
+}
