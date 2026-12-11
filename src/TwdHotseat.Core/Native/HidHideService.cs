@@ -169,7 +169,9 @@ public static partial class HidHideService
 $ErrorActionPreference = 'Continue'
 $cli = '{{escapedCli}}'
 $app = '{{escapedApp}}'
-$paths = @()
+$paths = @(
+{{fallbackLines}}
+)
 
 function Test-IsVirtualPnP([string]$instanceId) {
     $curr = $instanceId
@@ -181,20 +183,19 @@ function Test-IsVirtualPnP([string]$instanceId) {
     return $false
 }
 
-try {
-    $hids = Get-PnpDevice -Class HIDClass -Status OK -ErrorAction SilentlyContinue |
-        Where-Object { $_.FriendlyName -match '游戏控制器|game controller|XINPUT|Gamepad|Joystick|DualSense|DualShock|Pro Controller' }
-    foreach ($dev in $hids) {
-        $id = [string]$dev.InstanceId
-        if ([string]::IsNullOrWhiteSpace($id)) { continue }
-        if (Test-IsVirtualPnP $id) { continue }
-        $paths += $id
-    }
-} catch {}
-
-$paths += @(
-{{fallbackLines}}
-)
+# Only fall back to slow Get-PnpDevice if C# RawInput + cfgmgr32 did not pass any physical devices
+if (($paths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -eq 0) {
+    try {
+        $hids = Get-PnpDevice -Class HIDClass -Status OK -ErrorAction SilentlyContinue |
+            Where-Object { $_.FriendlyName -match '游戏控制器|game controller|XINPUT|Gamepad|Joystick|DualSense|DualShock|Pro Controller' }
+        foreach ($dev in $hids) {
+            $id = [string]$dev.InstanceId
+            if ([string]::IsNullOrWhiteSpace($id)) { continue }
+            if (Test-IsVirtualPnP $id) { continue }
+            $paths += $id
+        }
+    } catch {}
+}
 
 $paths = $paths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() } | Select-Object -Unique
 if ($paths.Count -eq 0) { exit 3 }

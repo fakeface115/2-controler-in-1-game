@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private bool _suppressUiEvents;
     private bool _driversReady;
     private bool _hidProtected;
+    private bool _hidGuardBusy;
     private bool _showAllPhysicalSlots;
     private string _lastLayoutKey = string.Empty;
     private string _lastOverlayStatusKey = string.Empty;
@@ -136,7 +137,7 @@ public partial class MainWindow : Window
             _overlay.Show();
 
             _runner.Start();
-            RefreshDriverAndHidHideStatus();
+            _ = RefreshDriverAndHidHideStatusAsync();
             _uiRenderTimer.Start();
         };
 
@@ -827,66 +828,99 @@ public partial class MainWindow : Window
         return File.Exists(exeCandidate) ? exeCandidate : (Environment.ProcessPath ?? exeCandidate);
     }
 
-    private void RefreshDriverAndHidHideStatus()
+    private async Task RefreshDriverAndHidHideStatusAsync()
     {
-        var report = DriverDetector.Detect();
-        _driversReady = report.AllReady;
+        string exePath = ResolveAppExePath();
+        var (report, status) = await Task.Run(() =>
+        {
+            var r = DriverDetector.Detect();
+            var s = r.AllReady ? HidHideService.QueryStatus(r.HidHideCliPath, exePath) : null;
+            return (r, s);
+        });
 
-        if (!_driversReady)
+        _driversReady = report.AllReady;
+        if (!_driversReady || status is null)
         {
             _hidProtected = false;
             BtnHidHideGuard.Content = "安装虚拟手柄驱动";
             return;
         }
 
-        var status = HidHideService.QueryStatus(report.HidHideCliPath, ResolveAppExePath());
         _hidProtected = status.IsFullyProtected;
         BtnHidHideGuard.Content = _hidProtected
             ? "防抢保护: 已开启 (点此关闭)"
             : "防抢保护: 未开启 (点此启用)";
     }
 
-    private void BtnHidHideGuard_Click(object sender, RoutedEventArgs e)
+    private async void BtnHidHideGuard_Click(object sender, RoutedEventArgs e)
     {
-        var report = DriverDetector.Detect();
-        if (!report.AllReady)
+        if (_hidGuardBusy) return;
+        _hidGuardBusy = true;
+        BtnHidHideGuard.IsEnabled = false;
+
+        try
         {
-            string? dir = AppContext.BaseDirectory;
-            for (int i = 0; i < 6 && dir is not null; i++)
+            var report = await Task.Run(DriverDetector.Detect);
+            if (!report.AllReady)
             {
-                string bat = System.IO.Path.Combine(dir, "scripts", "install-drivers.bat");
-                if (File.Exists(bat))
+                string? dir = AppContext.BaseDirectory;
+                for (int i = 0; i < 6 && dir is not null; i++)
                 {
-                    Process.Start(new ProcessStartInfo { FileName = bat, UseShellExecute = true });
-                    return;
+                    string bat = System.IO.Path.Combine(dir, "scripts", "install-drivers.bat");
+                    if (File.Exists(bat))
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = bat, UseShellExecute = true });
+                        return;
+                    }
+                    dir = Directory.GetParent(dir)?.FullName;
                 }
-                dir = Directory.GetParent(dir)?.FullName;
+                MessageBox.Show(this, "请先安装 ViGEmBus 与 HidHide 驱动。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
             }
-            MessageBox.Show(this, "请先安装 ViGEmBus 与 HidHide 驱动。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
+
+            if (string.IsNullOrEmpty(report.HidHideCliPath)) return;
+
+            if (_hidProtected)
+            {
+                BtnHidHideGuard.Content = "正在关闭防抢...";
+                bool disabled = await Task.Run(() => HidHideService.SetCloakEnabled(report.HidHideCliPath, false));
+                if (disabled)
+                    await RefreshDriverAndHidHideStatusAsync();
+                return;
+            }
+
+            BtnHidHideGuard.Content = "正在配置防抢...";
+            string exePath = ResolveAppExePath();
+            var (applied, physicalCount) = await Task.Run(() =>
+            {
+                var status = HidHideService.QueryStatus(report.HidHideCliPath, exePath);
+                bool ok = HidHideService.ApplyOneClickProtection(report.HidHideCliPath, exePath, status.PresentPhysicalDevices);
+                if (ok)
+                    _runner.ReconnectVirtualController();
+                return (ok, status.PresentPhysicalDevices.Count);
+            });
+
+            await RefreshDriverAndHidHideStatusAsync();
+
+            if (applied)
+            {
+                MessageBox.Show(this, "已开启防抢手柄保护并隐藏物理手柄。\n\n请【拔插一次物理手柄】或【重启游戏】，让游戏仅识别虚拟 Xbox 360 手柄。", "配置完成", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else if (physicalCount == 0)
+            {
+                MessageBox.Show(this, "未检测到已插入的物理手柄（或 UAC 提权被取消）。请先插好手柄，或确认已安装并重启生效 HidHide 驱动。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
-
-        if (string.IsNullOrEmpty(report.HidHideCliPath)) return;
-
-        if (_hidProtected)
+        finally
         {
-            if (HidHideService.SetCloakEnabled(report.HidHideCliPath, false))
-                RefreshDriverAndHidHideStatus();
-            return;
-        }
-
-        string exePath = ResolveAppExePath();
-        var status = HidHideService.QueryStatus(report.HidHideCliPath, exePath);
-
-        if (HidHideService.ApplyOneClickProtection(report.HidHideCliPath, exePath, status.PresentPhysicalDevices))
-        {
-            _runner.ReconnectVirtualController();
-            RefreshDriverAndHidHideStatus();
-            MessageBox.Show(this, "已开启防抢手柄保护并隐藏物理手柄。\n\n请【拔插一次物理手柄】或【重启游戏】，让游戏仅识别虚拟 Xbox 360 手柄。", "配置完成", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        else if (status.PresentPhysicalDevices.Count == 0)
-        {
-            MessageBox.Show(this, "未检测到已插入的物理手柄（或 UAC 提权被取消）。请先插好手柄，或确认已安装并重启生效 HidHide 驱动。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            _hidGuardBusy = false;
+            BtnHidHideGuard.IsEnabled = true;
+            if (_driversReady)
+            {
+                BtnHidHideGuard.Content = _hidProtected
+                    ? "防抢保护: 已开启 (点此关闭)"
+                    : "防抢保护: 未开启 (点此启用)";
+            }
         }
     }
 }
