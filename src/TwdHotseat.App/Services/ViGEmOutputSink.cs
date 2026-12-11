@@ -84,7 +84,37 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
 
         var afterSlots = ControllerDetector.GetConnectedXInputSlots();
         int newlyAppeared = afterSlots.FirstOrDefault(s => !_slotsBeforeConnect.Contains(s), -1);
-        return newlyAppeared >= 0 ? newlyAppeared : null;
+        if (newlyAppeared >= 0)
+            return newlyAppeared;
+
+        // Deterministic fallback: briefly pulse LeftThumbX = 17 (0.05%, well inside any deadzone)
+        // and read XInputGetState to identify our exact virtual slot with 100% certainty.
+        if (_controller is not null)
+        {
+            try
+            {
+                _controller.SetAxisValue(Xbox360Axis.LeftThumbX, 17);
+                _controller.SubmitReport();
+                Thread.Sleep(20);
+
+                var xReader = new XInputControllerReader();
+                for (int s = 0; s < 4; s++)
+                {
+                    if (xReader.TryGetState(s, out var st) && st.LeftThumbX == 17)
+                    {
+                        _controller.SetAxisValue(Xbox360Axis.LeftThumbX, 0);
+                        _controller.SubmitReport();
+                        return s;
+                    }
+                }
+
+                _controller.SetAxisValue(Xbox360Axis.LeftThumbX, 0);
+                _controller.SubmitReport();
+            }
+            catch { }
+        }
+
+        return null;
     }
 
     private void ConnectInternal()
@@ -101,6 +131,7 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
                 RumbleReceived?.Invoke(new RumbleState(args.LargeMotor, args.SmallMotor));
             };
             _controller.Connect();
+            _controller.SubmitReport();
 
             // Wait up to 2000ms (80 x 25ms) for Windows PnP to assign the XInput slot
             // so the virtual Xbox 360 controller is NEVER mistaken for a physical controller.
@@ -172,6 +203,7 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
 
     private void DisconnectInternal()
     {
+        int? prevSlot = _virtualUserIndex;
         try
         {
             if (_controller is not null)
@@ -192,6 +224,17 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
             IsConnected = false;
             _virtualUserIndex = null;
             _hasSubmitted = false;
+        }
+
+        if (prevSlot is int s)
+        {
+            var xReader = new XInputControllerReader();
+            for (int i = 0; i < 20; i++)
+            {
+                if (!xReader.TryGetState(s, out _))
+                    break;
+                Thread.Sleep(25);
+            }
         }
     }
 
