@@ -12,6 +12,7 @@ public sealed class MergerProfile
 public sealed class MergerSettingsEnvelope
 {
     public int SchemaVersion { get; set; } = 1;
+    public bool IsDarkTheme { get; set; } = true;
     public string ActiveProfileName { get; set; } = "剧情热座 · 硬核投票";
     public List<MergerProfile> Profiles { get; set; } = [];
 }

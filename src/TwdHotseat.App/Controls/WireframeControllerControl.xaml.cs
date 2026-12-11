@@ -7,12 +7,20 @@ namespace TwdHotseat.App.Controls;
 
 public partial class WireframeControllerControl : UserControl
 {
-    private static readonly SolidColorBrush NeutralBg = Freeze(new SolidColorBrush(Color.FromRgb(0xFA, 0xF9, 0xF6)));
-    private static readonly SolidColorBrush WhiteBg = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)));
-    private static readonly SolidColorBrush NeutralBorder = Freeze(new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)));
-    private static readonly SolidColorBrush SubtleBorder = Freeze(new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1)));
-    private static readonly SolidColorBrush CharcoalText = Freeze(new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1B)));
-    private static readonly SolidColorBrush MutedText = Freeze(new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)));
+    private static Brush ThemeBrush(string key, Brush fallback) =>
+        Application.Current?.TryFindResource(key) as Brush ?? fallback;
+
+    private static SolidColorBrush NeutralBg => ThemeBrush("WireNeutralBtnFill", FallbackNeutralBg) as SolidColorBrush ?? FallbackNeutralBg;
+    private static SolidColorBrush WhiteBg => ThemeBrush("WireBodyFill", FallbackWhiteBg) as SolidColorBrush ?? FallbackWhiteBg;
+    private static SolidColorBrush NeutralBorder => ThemeBrush("WireNeutralBtnStroke", FallbackNeutralBorder) as SolidColorBrush ?? FallbackNeutralBorder;
+    private static SolidColorBrush CharcoalText => ThemeBrush("WireTextPrimary", FallbackCharcoalText) as SolidColorBrush ?? FallbackCharcoalText;
+    private static SolidColorBrush MutedText => ThemeBrush("WireTextMuted", FallbackMutedText) as SolidColorBrush ?? FallbackMutedText;
+
+    private static readonly SolidColorBrush FallbackNeutralBg = Freeze(new SolidColorBrush(Color.FromRgb(0xFA, 0xF9, 0xF6)));
+    private static readonly SolidColorBrush FallbackWhiteBg = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)));
+    private static readonly SolidColorBrush FallbackNeutralBorder = Freeze(new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)));
+    private static readonly SolidColorBrush FallbackCharcoalText = Freeze(new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1B)));
+    private static readonly SolidColorBrush FallbackMutedText = Freeze(new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)));
 
     public static Color GetMorandiColor(int playerNumber) => playerNumber switch
     {

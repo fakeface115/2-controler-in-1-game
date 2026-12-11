@@ -1,0 +1,40 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Fluent / Linear Dark Palette -->
+    <SolidColorBrush x:Key="BgCanvas" Color="#09090B" />
+    <SolidColorBrush x:Key="BgCard" Color="#121215" />
+    <SolidColorBrush x:Key="BgElevated" Color="#1C1C21" />
+    <SolidColorBrush x:Key="BgHover" Color="#25252C" />
+    <SolidColorBrush x:Key="BgPressed" Color="#2C2C34" />
+    <SolidColorBrush x:Key="BorderSubtle" Color="#1FFFFFFF" />
+    <SolidColorBrush x:Key="BorderHover" Color="#38FFFFFF" />
+    <SolidColorBrush x:Key="TextPrimary" Color="#FAFAFA" />
+    <SolidColorBrush x:Key="TextSecondary" Color="#8E8E98" />
+    <SolidColorBrush x:Key="AccentPrimary" Color="#3B82F6" />
+    <SolidColorBrush x:Key="AccentPrimaryHover" Color="#2563EB" />
+    <SolidColorBrush x:Key="ComboSelectedBg" Color="#1E3A8A" />
+    <SolidColorBrush x:Key="StatusSuccess" Color="#10B981" />
+    <SolidColorBrush x:Key="StatusWarning" Color="#F59E0B" />
+    <SolidColorBrush x:Key="DangerCloseHover" Color="#E81123" />
+
+    <!-- Token Badges -->
+    <SolidColorBrush x:Key="TokenBadgeBg1" Color="#1E3A8A" />
+    <SolidColorBrush x:Key="TokenBadgeFg1" Color="#93C5FD" />
+    <SolidColorBrush x:Key="TokenBadgeBg2" Color="#7F1D1D" />
+    <SolidColorBrush x:Key="TokenBadgeFg2" Color="#FCA5A5" />
+    <SolidColorBrush x:Key="TokenBadgeBg3" Color="#064E3B" />
+    <SolidColorBrush x:Key="TokenBadgeFg3" Color="#6EE7B7" />
+
+    <!-- Wireframe SVG Theme Tokens -->
+    <SolidColorBrush x:Key="WireBodyFill" Color="#18181D" />
+    <SolidColorBrush x:Key="WireBodyStroke" Color="#3F3F46" />
+    <SolidColorBrush x:Key="WireWellFill" Color="#101014" />
+    <SolidColorBrush x:Key="WireWellStroke" Color="#2E2E36" />
+    <SolidColorBrush x:Key="WireCrosshairStroke" Color="#27272E" />
+    <SolidColorBrush x:Key="WireNeutralBtnFill" Color="#1C1C22" />
+    <SolidColorBrush x:Key="WireNeutralBtnStroke" Color="#52525B" />
+    <SolidColorBrush x:Key="WireTextPrimary" Color="#FAFAFA" />
+    <SolidColorBrush x:Key="WireTextMuted" Color="#8E8E98" />
+
+</ResourceDictionary>

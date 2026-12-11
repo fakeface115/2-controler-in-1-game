@@ -4,478 +4,465 @@
         xmlns:controls="clr-namespace:TwdHotseat.App.Controls"
         Title="多手柄虚拟合并辅助工具 | Gamepad Merger Utility"
         Width="1280"
-        Height="740"
-        MinWidth="1120"
+        Height="756"
+        MinWidth="1100"
         MinHeight="680"
         WindowStartupLocation="CenterScreen"
-        Background="#FAF9F6"
-        Foreground="#18181B"
-        FontFamily="Microsoft YaHei UI, Segoe UI, Inter">
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="52" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+        WindowStyle="None"
+        ResizeMode="CanResizeWithGrip"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        Background="{DynamicResource BgCanvas}"
+        Foreground="{DynamicResource TextPrimary}"
+        FontFamily="{StaticResource UiFont}">
 
-        <!-- TOP HEADER BAR -->
-        <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1" Padding="18,0">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="34"
+                      CornerRadius="0"
+                      GlassFrameThickness="0"
+                      ResizeBorderThickness="6"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
 
-                <!-- Left: Title + Version -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="多手柄虚拟合并辅助工具" FontSize="15" FontWeight="Bold" Foreground="#18181B" VerticalAlignment="Center" />
-                    <Border Background="#F3F4F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="v2.1" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#64748B" />
-                    </Border>
-                </StackPanel>
+    <Border x:Name="RootShell"
+            BorderBrush="{DynamicResource BorderSubtle}"
+            BorderThickness="1"
+            Background="{DynamicResource BgCanvas}"
+            RenderTransformOrigin="0.5,0.5">
+        <Border.RenderTransform>
+            <ScaleTransform x:Name="RootScale" ScaleX="1" ScaleY="1" />
+        </Border.RenderTransform>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="34" />
+                <RowDefinition Height="44" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-                <!-- Center: Status Pill + Minimal HidHide Guard Pill -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Border x:Name="PillVirtualStatus" Background="#F3F4F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="14" Padding="12,5" Margin="0,0,8,0">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse x:Name="DotVirtualStatus" Width="8" Height="8" Fill="#10B981" VerticalAlignment="Center" Margin="0,0,7,0" />
-                            <TextBlock x:Name="TxtVirtualStatus" Text="运行中 · 虚拟手柄已启用 (Xbox 360)" FontSize="12" FontWeight="SemiBold" Foreground="#18181B" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Border>
-                    <Button x:Name="BtnHidHideGuard" Style="{StaticResource SwissButton}" Content="防抢保护: 检测中" Click="BtnHidHideGuard_Click" />
-                </StackPanel>
-
-                <!-- Right: Monospace Telemetry + Overlay Quick Toggle -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="TxtHeaderTelemetry"
-                               Text="总延迟: 0.8ms | 采样率: 250Hz"
-                               FontFamily="{StaticResource MonoFont}"
-                               FontSize="12"
-                               Foreground="#18181B"
-                               VerticalAlignment="Center"
-                               Margin="0,0,14,0" />
-                    <CheckBox x:Name="ChkOverlayEnabled"
-                              Style="{StaticResource SwissSwitch}"
-                              IsChecked="True"
-                              Content="悬浮窗"
-                              Margin="0,0,8,0"
-                              Checked="OverlaySettings_Changed"
-                              Unchecked="OverlaySettings_Changed" />
-                    <Button Style="{StaticResource SwissButton}" Content="拖动位置" ToolTip="快捷键: Ctrl+Shift+L" Click="BtnToggleUnlockOverlay_Click" />
-                </StackPanel>
-            </Grid>
-        </Border>
-
-        <!-- MAIN 2-COLUMN BODY (45% Left / 55% Right) -->
-        <Grid Grid.Row="1" Margin="14">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="45*" />
-                <ColumnDefinition Width="14" />
-                <ColumnDefinition Width="55*" />
-            </Grid.ColumnDefinitions>
-
-            <!-- LEFT COLUMN (45%): 自适应物理手柄实时检测 (Windows 上限 3 物理槽) -->
-            <Grid Grid.Column="0">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <Grid Grid.Row="0" Margin="2,0,2,8">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="物理手柄实时检测" FontSize="13" FontWeight="Bold" Foreground="#18181B" VerticalAlignment="Center" />
-                        <TextBlock x:Name="TxtPhysicalCountSummary" Text="已连接 0/3 · 250Hz" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" Margin="10,0,0,0" />
-                    </StackPanel>
-                    <Button x:Name="BtnToggleShowAllSlots"
-                            HorizontalAlignment="Right"
-                            Style="{StaticResource SwissButton}"
-                            Padding="8,3"
-                            FontSize="11"
-                            Content="显示全部(3)"
-                            ToolTip="默认仅显示已连接手柄并自动放大卡片；点击可展开全部 3 个物理槽位"
-                            Click="BtnToggleShowAllSlots_Click" />
-                </Grid>
-
-                <Grid x:Name="PhysicalCardsGrid" Grid.Row="1">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
+            <!-- ==================== 1. 34px 自定义无边框标题栏 ==================== -->
+            <Border Grid.Row="0" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1">
+                <Grid>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Empty State when 0 physical controllers connected in auto-fit mode -->
-                    <Border x:Name="EmptyControllersCard"
-                            Grid.Row="0" Grid.RowSpan="2"
-                            Grid.Column="0" Grid.ColumnSpan="2"
-                            Style="{StaticResource SwissCard}"
-                            Visibility="Collapsed">
-                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="360">
-                            <TextBlock Text="未检测到物理手柄" FontSize="16" FontWeight="Bold" Foreground="#18181B" HorizontalAlignment="Center" />
-                            <TextBlock Text="请插入或配对手柄，卡片将按连接数量自动调整大小。Windows 端最多支持 3 只物理手柄（第 4 槽位由虚拟 Xbox 360 占用）。"
-                                       FontSize="12"
-                                       Foreground="#64748B"
-                                       TextWrapping="Wrap"
-                                       TextAlignment="Center"
-                                       Margin="0,8,0,16" />
-                            <Button Style="{StaticResource SwissButton}"
-                                    HorizontalAlignment="Center"
-                                    Padding="14,6"
-                                    Content="手动展开 1P–3P 槽位"
-                                    Click="BtnToggleShowAllSlots_Click" />
-                        </StackPanel>
-                    </Border>
+                    <!-- 左侧：应用图标与标题 -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                        <Border Width="16" Height="16" CornerRadius="4" Background="{DynamicResource AccentPrimary}" Margin="0,0,8,0">
+                            <TextBlock Text="G" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold"
+                                       Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="多手柄虚拟合并辅助工具" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
+                        <TextBlock Text="v2.1" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                    </StackPanel>
 
-                    <!-- 1P Card -->
-                    <Border x:Name="CardP1" Style="{StaticResource SwissCard}">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <StackPanel Grid.Row="0">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Border Background="#3B82F6" CornerRadius="4" Padding="6,2">
-                                            <TextBlock Text="1P" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="White" />
-                                        </Border>
-                                        <TextBox x:Name="TxtNick1" Style="{StaticResource FlatInlineTextBox}" Text="1P" Width="76" Margin="6,0,4,0" FontSize="12" FontWeight="Bold" TextChanged="PlayerConfig_Changed" />
-                                        <Border x:Name="TokenBadge1" Background="#EFF6FF" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="4" Padding="5,1" Visibility="Visible">
-                                            <TextBlock Text="当前控场" FontSize="10" FontWeight="Bold" Foreground="#3B82F6" />
-                                        </Border>
-                                    </StackPanel>
-                                    <TextBlock x:Name="TxtMeta1" HorizontalAlignment="Right" VerticalAlignment="Center" Text="-- | --" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="#64748B" />
-                                </Grid>
-                                <TextBlock x:Name="TxtModel1" Text="未连接" FontSize="11" Foreground="#64748B" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
+                    <!-- 中间：实时遥测 -->
+                    <TextBlock x:Name="TxtHeaderTelemetry"
+                               Grid.Column="1"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               Text="总延迟: 0.8ms | 采样率: 250Hz"
+                               FontFamily="{StaticResource MonoFont}"
+                               FontSize="11"
+                               Foreground="{DynamicResource TextSecondary}" />
 
-                            <controls:WireframeControllerControl x:Name="WireP1" Grid.Row="1" Margin="0,4" />
-
-                            <Grid Grid.Row="2">
-                                <CheckBox x:Name="ChkEnable1" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="启用" Checked="PlayerConfig_Changed" Unchecked="PlayerConfig_Changed" />
-                                <Button x:Name="BtnSlot1" HorizontalAlignment="Right" Style="{StaticResource SwissButton}" Padding="7,2" FontSize="10.5" Content="接口 1" Tag="1" Click="BtnCycleSlot_Click" />
-                            </Grid>
-                        </Grid>
-                    </Border>
-
-                    <!-- 2P Card -->
-                    <Border x:Name="CardP2" Style="{StaticResource SwissCard}">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <StackPanel Grid.Row="0">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Border Background="#E05A47" CornerRadius="4" Padding="6,2">
-                                            <TextBlock Text="2P" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="White" />
-                                        </Border>
-                                        <TextBox x:Name="TxtNick2" Style="{StaticResource FlatInlineTextBox}" Text="2P" Width="76" Margin="6,0,4,0" FontSize="12" FontWeight="Bold" TextChanged="PlayerConfig_Changed" />
-                                        <Border x:Name="TokenBadge2" Background="#FEF2F2" BorderBrush="#E05A47" BorderThickness="1" CornerRadius="4" Padding="5,1" Visibility="Collapsed">
-                                            <TextBlock Text="当前控场" FontSize="10" FontWeight="Bold" Foreground="#E05A47" />
-                                        </Border>
-                                    </StackPanel>
-                                    <TextBlock x:Name="TxtMeta2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="-- | --" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="#64748B" />
-                                </Grid>
-                                <TextBlock x:Name="TxtModel2" Text="未连接" FontSize="11" Foreground="#64748B" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
-
-                            <controls:WireframeControllerControl x:Name="WireP2" Grid.Row="1" Margin="0,4" />
-
-                            <Grid Grid.Row="2">
-                                <CheckBox x:Name="ChkEnable2" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="启用" Checked="PlayerConfig_Changed" Unchecked="PlayerConfig_Changed" />
-                                <Button x:Name="BtnSlot2" HorizontalAlignment="Right" Style="{StaticResource SwissButton}" Padding="7,2" FontSize="10.5" Content="接口 2" Tag="2" Click="BtnCycleSlot_Click" />
-                            </Grid>
-                        </Grid>
-                    </Border>
-
-                    <!-- 3P Card -->
-                    <Border x:Name="CardP3" Style="{StaticResource SwissCard}">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <StackPanel Grid.Row="0">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Border Background="#10B981" CornerRadius="4" Padding="6,2">
-                                            <TextBlock Text="3P" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="White" />
-                                        </Border>
-                                        <TextBox x:Name="TxtNick3" Style="{StaticResource FlatInlineTextBox}" Text="3P" Width="76" Margin="6,0,4,0" FontSize="12" FontWeight="Bold" TextChanged="PlayerConfig_Changed" />
-                                        <Border x:Name="TokenBadge3" Background="#ECFDF5" BorderBrush="#10B981" BorderThickness="1" CornerRadius="4" Padding="5,1" Visibility="Collapsed">
-                                            <TextBlock Text="当前控场" FontSize="10" FontWeight="Bold" Foreground="#10B981" />
-                                        </Border>
-                                    </StackPanel>
-                                    <TextBlock x:Name="TxtMeta3" HorizontalAlignment="Right" VerticalAlignment="Center" Text="-- | --" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="#64748B" />
-                                </Grid>
-                                <TextBlock x:Name="TxtModel3" Text="未启用" FontSize="11" Foreground="#64748B" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
-
-                            <controls:WireframeControllerControl x:Name="WireP3" Grid.Row="1" Margin="0,4" />
-
-                            <Grid Grid.Row="2">
-                                <CheckBox x:Name="ChkEnable3" Style="{StaticResource SwissSwitch}" IsChecked="False" Content="启用" Checked="PlayerConfig_Changed" Unchecked="PlayerConfig_Changed" />
-                                <Button x:Name="BtnSlot3" HorizontalAlignment="Right" Style="{StaticResource SwissButton}" Padding="7,2" FontSize="10.5" Content="接口 3" Tag="3" Click="BtnCycleSlot_Click" />
-                            </Grid>
-                        </Grid>
-                    </Border>
+                    <!-- 右侧：深浅主题切换 + 最小化 / 关闭按钮 -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button x:Name="BtnThemeToggle"
+                                Style="{StaticResource SecondaryButton}"
+                                Padding="8,3"
+                                FontSize="11"
+                                Margin="0,0,8,0"
+                                Content="☀ 浅色"
+                                ToolTip="切换深色 / 浅色外观"
+                                Click="BtnThemeToggle_Click" />
+                        <Button Style="{StaticResource GhostIconButton}" Content="&#xE921;" ToolTip="最小化" Click="BtnMinimize_Click" />
+                        <Button Style="{StaticResource CloseCaptionButton}" Content="&#xE8BB;" ToolTip="关闭" Click="BtnClose_Click" />
+                    </StackPanel>
                 </Grid>
-            </Grid>
+            </Border>
 
-            <!-- RIGHT COLUMN (55%): 虚拟输出监视器 & 热座控制面板 -->
-            <Grid Grid.Column="2">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" MinHeight="195" />
-                    <RowDefinition Height="8" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="8" />
-                    <RowDefinition Height="88" />
-                </Grid.RowDefinitions>
+            <!-- ==================== 2. 全局状态与快捷栏 ==================== -->
+            <Border Grid.Row="1" Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="16,0">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border x:Name="PillVirtualStatus" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="10,4" Margin="0,0,8,0">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="DotVirtualStatus" Width="7" Height="7" Fill="{DynamicResource StatusSuccess}" VerticalAlignment="Center" Margin="0,0,7,0" />
+                                <TextBlock x:Name="TxtVirtualStatus" Text="运行中 · 虚拟手柄已启用 (Xbox 360)" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <Button x:Name="BtnHidHideGuard" Style="{StaticResource SecondaryButton}" Content="防抢保护: 检测中" Click="BtnHidHideGuard_Click" />
+                    </StackPanel>
 
-                <!-- TOP: Virtual Gamepad Output Monitor -->
-                <Border Grid.Row="0" Style="{StaticResource SwissCard}" Padding="12,9">
-                    <Grid>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <CheckBox x:Name="ChkOverlayEnabled"
+                                  Style="{StaticResource LinearToggleSwitch}"
+                                  IsChecked="True"
+                                  Content="悬浮窗"
+                                  Margin="0,0,12,0"
+                                  Checked="OverlaySettings_Changed"
+                                  Unchecked="OverlaySettings_Changed" />
+                        <Button Style="{StaticResource SecondaryButton}" Content="拖动位置" ToolTip="快捷键: Ctrl+Shift+L" Click="BtnToggleUnlockOverlay_Click" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- ==================== 3. 主体双栏工作区 (8pt 间距体系) ==================== -->
+            <Grid Grid.Row="2" Margin="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="45*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="55*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- LEFT COLUMN (45%): 物理手柄监测 (1P - 3P) -->
+                <Grid Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,12">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="物理手柄实时检测" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtPhysicalCountSummary" Text="已连接 0/3 · 250Hz" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                        </StackPanel>
+                        <Button x:Name="BtnToggleShowAllSlots"
+                                HorizontalAlignment="Right"
+                                Style="{StaticResource SecondaryButton}"
+                                Padding="8,4"
+                                Content="显示全部(3)"
+                                Click="BtnToggleShowAllSlots_Click" />
+                    </Grid>
+
+                    <Grid x:Name="PhysicalCardsGrid" Grid.Row="1">
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
 
-                        <Grid Grid.Row="0">
-                            <TextBlock Text="虚拟输出监视器 · Xbox 360 (1P)" FontSize="13" FontWeight="Bold" Foreground="#18181B" />
-                            <TextBlock x:Name="TxtVirtualSlotTag" HorizontalAlignment="Right" Text="系统输出槽位: 0" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="#64748B" />
-                        </Grid>
+                        <!-- 空状态 -->
+                        <Border x:Name="EmptyControllersCard" Grid.Row="0" Grid.RowSpan="2" Grid.Column="0" Grid.ColumnSpan="2"
+                                Style="{StaticResource LinearCard}" Visibility="Collapsed">
+                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="320">
+                                <TextBlock Text="未检测到物理手柄" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                <TextBlock Text="插入任意手柄后将自动分配槽位，Windows 物理上限 3 只（第 4 槽固定用于虚拟 Xbox 360）。"
+                                           FontSize="12" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,16" />
+                                <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Center" Content="展开全部槽位" Click="BtnToggleShowAllSlots_Click" />
+                            </StackPanel>
+                        </Border>
 
-                        <controls:WireframeControllerControl x:Name="VirtualOutputMonitor" Grid.Row="1" Margin="0,2" />
+                        <!-- 1P Card -->
+                        <Border x:Name="CardP1" Style="{StaticResource LinearCard}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Grid.Row="0">
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Border Background="#3B82F6" CornerRadius="4" Padding="6,2">
+                                                <TextBlock Text="1P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="White" />
+                                            </Border>
+                                            <TextBox x:Name="TxtNick1" Style="{StaticResource LinearTextBox}" Text="1P" Width="76" Margin="8,0,6,0" FontSize="11.5" TextChanged="PlayerConfig_Changed" />
+                                            <Border x:Name="TokenBadge1" Background="{DynamicResource TokenBadgeBg1}" CornerRadius="4" Padding="6,2" Visibility="Visible">
+                                                <TextBlock Text="控场" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TokenBadgeFg1}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="TxtMeta1" HorizontalAlignment="Right" VerticalAlignment="Center" Text="-- | --" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" />
+                                    </Grid>
+                                    <TextBlock x:Name="TxtModel1" Text="未连接" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
 
-                        <Border Grid.Row="2" Background="#FAF9F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="9,5">
-                            <TextBlock x:Name="TxtDigitalReadout"
-                                       Text="LS: (0, 0)  |  RS: (0, 0)  |  LT: 0%  RT: 0%  |  按键: 无"
-                                       FontFamily="{StaticResource MonoFont}"
-                                       FontSize="11"
-                                       Foreground="#18181B"
-                                       TextTrimming="CharacterEllipsis" />
+                                <controls:WireframeControllerControl x:Name="WireP1" Grid.Row="1" Margin="0,6" />
+
+                                <Grid Grid.Row="2">
+                                    <CheckBox x:Name="ChkEnable1" Style="{StaticResource LinearToggleSwitch}" IsChecked="True" Content="启用" Checked="PlayerConfig_Changed" Unchecked="PlayerConfig_Changed" />
+                                    <Button x:Name="BtnSlot1" HorizontalAlignment="Right" Style="{StaticResource SecondaryButton}" Padding="8,3" FontSize="10.5" Content="接口 1" Tag="1" Click="BtnCycleSlot_Click" />
+                                </Grid>
+                            </Grid>
+                        </Border>
+
+                        <!-- 2P Card -->
+                        <Border x:Name="CardP2" Style="{StaticResource LinearCard}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Grid.Row="0">
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Border Background="#E05A47" CornerRadius="4" Padding="6,2">
+                                                <TextBlock Text="2P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="White" />
+                                            </Border>
+                                            <TextBox x:Name="TxtNick2" Style="{StaticResource LinearTextBox}" Text="2P" Width="76" Margin="8,0,6,0" FontSize="11.5" TextChanged="PlayerConfig_Changed" />
+                                            <Border x:Name="TokenBadge2" Background="{DynamicResource TokenBadgeBg2}" CornerRadius="4" Padding="6,2" Visibility="Collapsed">
+                                                <TextBlock Text="控场" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TokenBadgeFg2}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="TxtMeta2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="-- | --" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" />
+                                    </Grid>
+                                    <TextBlock x:Name="TxtModel2" Text="未连接" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+
+                                <controls:WireframeControllerControl x:Name="WireP2" Grid.Row="1" Margin="0,6" />
+
+                                <Grid Grid.Row="2">
+                                    <CheckBox x:Name="ChkEnable2" Style="{StaticResource LinearToggleSwitch}" IsChecked="True" Content="启用" Checked="PlayerConfig_Changed" Unchecked="PlayerConfig_Changed" />
+                                    <Button x:Name="BtnSlot2" HorizontalAlignment="Right" Style="{StaticResource SecondaryButton}" Padding="8,3" FontSize="10.5" Content="接口 2" Tag="2" Click="BtnCycleSlot_Click" />
+                                </Grid>
+                            </Grid>
+                        </Border>
+
+                        <!-- 3P Card -->
+                        <Border x:Name="CardP3" Style="{StaticResource LinearCard}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Grid.Row="0">
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Border Background="#10B981" CornerRadius="4" Padding="6,2">
+                                                <TextBlock Text="3P" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="Bold" Foreground="White" />
+                                            </Border>
+                                            <TextBox x:Name="TxtNick3" Style="{StaticResource LinearTextBox}" Text="3P" Width="76" Margin="8,0,6,0" FontSize="11.5" TextChanged="PlayerConfig_Changed" />
+                                            <Border x:Name="TokenBadge3" Background="{DynamicResource TokenBadgeBg3}" CornerRadius="4" Padding="6,2" Visibility="Collapsed">
+                                                <TextBlock Text="控场" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TokenBadgeFg3}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="TxtMeta3" HorizontalAlignment="Right" VerticalAlignment="Center" Text="-- | --" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" />
+                                    </Grid>
+                                    <TextBlock x:Name="TxtModel3" Text="未启用" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+
+                                <controls:WireframeControllerControl x:Name="WireP3" Grid.Row="1" Margin="0,6" />
+
+                                <Grid Grid.Row="2">
+                                    <CheckBox x:Name="ChkEnable3" Style="{StaticResource LinearToggleSwitch}" IsChecked="False" Content="启用" Checked="PlayerConfig_Changed" Unchecked="PlayerConfig_Changed" />
+                                    <Button x:Name="BtnSlot3" HorizontalAlignment="Right" Style="{StaticResource SecondaryButton}" Padding="8,3" FontSize="10.5" Content="接口 3" Tag="3" Click="BtnCycleSlot_Click" />
+                                </Grid>
+                            </Grid>
                         </Border>
                     </Grid>
-                </Border>
+                </Grid>
 
-                <!-- MIDDLE: Profile Switcher + Hotseat & Mode Controls -->
-                <Border Grid.Row="2" Style="{StaticResource SwissCard}" Padding="12,10">
-                    <StackPanel>
-                        <!-- Profile Bar + Active Player Status -->
-                        <Grid Margin="0,0,0,7">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="配置方案" FontSize="12.5" FontWeight="Bold" Foreground="#18181B" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                <ComboBox x:Name="CmbProfile" Width="178" FontSize="11.5" Padding="6,3" SelectionChanged="CmbProfile_SelectionChanged" />
-                                <Button x:Name="BtnSaveProfileAs" Style="{StaticResource SwissButton}" Padding="8,3" FontSize="11" Content="另存" Margin="6,0,0,0" Click="BtnSaveProfileAs_Click" />
-                                <Button x:Name="BtnDeleteProfile" Style="{StaticResource SwissButton}" Padding="8,3" FontSize="11" Content="删除" Margin="5,0,0,0" Click="BtnDeleteProfile_Click" />
-                                <TextBlock x:Name="TxtSaveIndicator" Text="已自动保存" FontSize="10.5" Foreground="#10B981" VerticalAlignment="Center" Margin="8,0,0,0" />
-                            </StackPanel>
-                            <TextBlock x:Name="TxtAntiConsecStatus" HorizontalAlignment="Right" Text="当前控场: 1P" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" />
-                        </Grid>
+                <!-- RIGHT COLUMN (55%): 虚拟输出监视器 & 核心控制面板 -->
+                <Grid Grid.Column="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" MinHeight="185" />
+                        <RowDefinition Height="12" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="12" />
+                        <RowDefinition Height="86" />
+                    </Grid.RowDefinitions>
 
-                        <!-- Inline Save-As Profile Prompt (Collapsed by default) -->
-                        <Border x:Name="PanelSaveProfileAs"
-                                Visibility="Collapsed"
-                                Background="#FAF9F6"
-                                BorderBrush="#CBD5E1"
-                                BorderThickness="1"
-                                CornerRadius="6"
-                                Padding="8,5"
-                                Margin="0,0,0,7">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="新配置名称" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                <TextBox x:Name="TxtNewProfileName" Grid.Column="1" FontSize="11.5" Padding="6,2" VerticalAlignment="Center" BorderBrush="#CBD5E1" BorderThickness="1" KeyDown="TxtNewProfileName_KeyDown" />
-                                <Button Grid.Column="2" Style="{StaticResource SwissButton}" Padding="9,3" FontSize="11" Content="保存" Margin="6,0,0,0" Click="BtnConfirmSaveProfileAs_Click" />
-                                <Button Grid.Column="3" Style="{StaticResource SwissButton}" Padding="8,3" FontSize="11" Content="取消" Margin="5,0,0,0" Click="BtnCancelSaveProfileAs_Click" />
+                    <!-- 虚拟输出监视器 -->
+                    <Border Grid.Row="0" Style="{StaticResource LinearCard}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <Grid Grid.Row="0">
+                                <TextBlock Text="虚拟输出监视器 · Xbox 360" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
+                                <TextBlock x:Name="TxtVirtualSlotTag" HorizontalAlignment="Right" Text="系统输出槽位: 0" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{DynamicResource TextSecondary}" />
                             </Grid>
-                        </Border>
 
-                        <!-- 4 Segmented Control Modes -->
-                        <Border Background="#F3F4F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,0,0,8">
-                            <UniformGrid Rows="1" Columns="4">
-                                <RadioButton x:Name="RadModeStory" Style="{StaticResource SegmentedModeRadio}" Content="剧情热座" IsChecked="True" Checked="ModeRadio_Checked" />
-                                <RadioButton x:Name="RadModeQte" Style="{StaticResource SegmentedModeRadio}" Content="QTE 救场" Checked="ModeRadio_Checked" />
-                                <RadioButton x:Name="RadModeSplit" Style="{StaticResource SegmentedModeRadio}" Content="键位拆分" Checked="ModeRadio_Checked" />
-                                <RadioButton x:Name="RadModeFree" Style="{StaticResource SegmentedModeRadio}" Content="自由合并" Checked="ModeRadio_Checked" />
-                            </UniformGrid>
-                        </Border>
+                            <controls:WireframeControllerControl x:Name="VirtualOutputMonitor" Grid.Row="1" Margin="0,4" />
 
-                        <!-- Explicit Story Voting Mode Bar -->
-                        <Border x:Name="BdVotingControls" Background="#FAF9F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="7" Padding="9,7" Margin="0,0,0,8">
-                            <StackPanel>
+                            <Border Grid.Row="2" Style="{StaticResource LinearSubBlock}" Padding="10,6">
+                                <TextBlock x:Name="TxtDigitalReadout"
+                                           Text="LS: (0,0) | RS: (0,0) | LT: 0% RT: 0% | 按键: 无"
+                                           FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{DynamicResource TextPrimary}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- 热座模式、投票与配置方案 -->
+                    <Border Grid.Row="2" Style="{StaticResource LinearCard}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="配置方案" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <ComboBox x:Name="CmbProfile" Style="{StaticResource LinearComboBox}" Width="168" SelectionChanged="CmbProfile_SelectionChanged" />
+                                    <Button x:Name="BtnSaveProfileAs" Style="{StaticResource SecondaryButton}" Content="另存" Margin="6,0,0,0" Click="BtnSaveProfileAs_Click" />
+                                    <Button x:Name="BtnDeleteProfile" Style="{StaticResource SecondaryButton}" Content="删除" Margin="6,0,0,0" Click="BtnDeleteProfile_Click" />
+                                    <TextBlock x:Name="TxtSaveIndicator" Text="已自动保存" FontSize="10.5" Foreground="{DynamicResource StatusSuccess}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                                </StackPanel>
+                                <TextBlock x:Name="TxtAntiConsecStatus" HorizontalAlignment="Right" Text="当前控场: 1P" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <!-- 另存配置栏 -->
+                            <Border x:Name="PanelSaveProfileAs" Visibility="Collapsed" Style="{StaticResource LinearSubBlock}" Margin="0,0,0,10">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="新配置名称" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <TextBox x:Name="TxtNewProfileName" Grid.Column="1" Style="{StaticResource LinearTextBox}" FontSize="11.5" KeyDown="TxtNewProfileName_KeyDown" />
+                                    <Button Grid.Column="2" Style="{StaticResource PrimaryButton}" Padding="10,4" Content="保存" Margin="8,0,0,0" Click="BtnConfirmSaveProfileAs_Click" />
+                                    <Button Grid.Column="3" Style="{StaticResource SecondaryButton}" Padding="8,4" Content="取消" Margin="6,0,0,0" Click="BtnCancelSaveProfileAs_Click" />
+                                </Grid>
+                            </Border>
+
+                            <!-- 4 模式分段 -->
+                            <Border Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="3" Margin="0,0,0,10">
+                                <UniformGrid Rows="1" Columns="4">
+                                    <RadioButton x:Name="RadModeStory" Style="{StaticResource LinearSegmentedRadio}" Content="剧情热座" IsChecked="True" Checked="ModeRadio_Checked" />
+                                    <RadioButton x:Name="RadModeQte" Style="{StaticResource LinearSegmentedRadio}" Content="QTE 救场" Checked="ModeRadio_Checked" />
+                                    <RadioButton x:Name="RadModeSplit" Style="{StaticResource LinearSegmentedRadio}" Content="键位拆分" Checked="ModeRadio_Checked" />
+                                    <RadioButton x:Name="RadModeFree" Style="{StaticResource LinearSegmentedRadio}" Content="自由合并" Checked="ModeRadio_Checked" />
+                                </UniformGrid>
+                            </Border>
+
+                            <!-- 高频：投票核心开关 + 交棒与震动 -->
+                            <Border x:Name="BdVotingControls" Style="{StaticResource LinearSubBlock}" Margin="0,0,0,10">
                                 <Grid>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="剧情投票" FontSize="11.5" FontWeight="Bold" Foreground="#18181B" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                        <Border Background="#F3F4F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="2" Width="216">
+                                        <TextBlock Text="剧情投票" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <Border Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="6" Padding="2" Width="210">
                                             <UniformGrid Rows="1" Columns="3">
-                                                <RadioButton x:Name="RadVoteHardcore" Style="{StaticResource SegmentedModeRadio}" Padding="6,3" FontSize="11" Content="硬核锁票" IsChecked="True" Checked="VotingMode_Changed" />
-                                                <RadioButton x:Name="RadVoteSoft" Style="{StaticResource SegmentedModeRadio}" Padding="6,3" FontSize="11" Content="建议气泡" Checked="VotingMode_Changed" />
-                                                <RadioButton x:Name="RadVoteOff" Style="{StaticResource SegmentedModeRadio}" Padding="6,3" FontSize="11" Content="关闭" Checked="VotingMode_Changed" />
+                                                <RadioButton x:Name="RadVoteHardcore" Style="{StaticResource LinearSegmentedRadio}" Padding="6,3" FontSize="11" Content="硬核锁票" IsChecked="True" Checked="VotingMode_Changed" />
+                                                <RadioButton x:Name="RadVoteSoft" Style="{StaticResource LinearSegmentedRadio}" Padding="6,3" FontSize="11" Content="建议气泡" Checked="VotingMode_Changed" />
+                                                <RadioButton x:Name="RadVoteOff" Style="{StaticResource LinearSegmentedRadio}" Padding="6,3" FontSize="11" Content="关闭" Checked="VotingMode_Changed" />
                                             </UniformGrid>
                                         </Border>
-                                        <TextBlock x:Name="TxtVoteTriggerHint"
-                                                   Text="仅控场按 View+Start 开投"
-                                                   FontFamily="{StaticResource MonoFont}"
-                                                   FontSize="10.5"
-                                                   Foreground="#64748B"
-                                                   VerticalAlignment="Center"
-                                                   Margin="9,0,0,0" />
+                                        <TextBlock x:Name="TxtVoteTriggerHint" Text="仅控场按 View+Start" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="10,0,0,0" />
                                     </StackPanel>
 
-                                    <Button x:Name="BtnStartHardcoreVote"
-                                            HorizontalAlignment="Right"
-                                            Style="{StaticResource SwissButton}"
-                                            Padding="10,4"
-                                            FontSize="11"
-                                            FontWeight="SemiBold"
-                                            Content="发起投票"
-                                            Click="BtnStartHardcoreVote_Click" />
+                                    <Button x:Name="BtnStartHardcoreVote" HorizontalAlignment="Right" Style="{StaticResource PrimaryButton}" Padding="10,4" FontSize="11.5" Content="发起投票" Click="BtnStartHardcoreVote_Click" />
                                 </Grid>
+                            </Border>
 
-                                <!-- Hardcore Lock-In Sub-Settings (2 clean compact rows) -->
-                                <StackPanel x:Name="PanelHardcoreOptions" Margin="0,7,0,0">
-                                    <Grid Margin="0,0,0,6">
+                            <Grid Margin="0,0,0,8">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource PrimaryButton}" Padding="10,5" FontSize="11.5" Content="手动交棒 (LB+RB)" Margin="0,0,8,0" Click="BtnManualBatonPass_Click" />
+                                    <Button Style="{StaticResource SecondaryButton}" Content="测试震动" Margin="0,0,12,0" Click="BtnTestHaptics_Click" />
+                                    <CheckBox x:Name="ChkAntiConsec" Style="{StaticResource LinearToggleSwitch}" IsChecked="True" Content="防连丢(3s)" Margin="0,0,12,0" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
+                                    <CheckBox x:Name="ChkHapticHandoff" Style="{StaticResource LinearToggleSwitch}" IsChecked="True" Content="接棒震动" Margin="0,0,12,0" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- 低频设置折叠区 -->
+                            <Expander Style="{StaticResource LinearExpander}" Header="高级投票规则与摇杆校准" IsExpanded="False">
+                                <StackPanel x:Name="PanelHardcoreOptions" Margin="0,8,0,0">
+                                    <Grid Margin="0,0,0,8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="8" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="8" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="CmbVoteTrigger" Grid.Column="0" Style="{StaticResource LinearComboBox}" Width="120" SelectionChanged="VoteOptions_Changed" />
+                                        <ComboBox x:Name="CmbVotePermission" Grid.Column="2" Style="{StaticResource LinearComboBox}" SelectionChanged="VoteOptions_Changed" />
+                                        <ComboBox x:Name="CmbTieBreaker" Grid.Column="4" Style="{StaticResource LinearComboBox}" Width="96" SelectionChanged="VoteOptions_Changed" />
+                                    </Grid>
 
-                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="触发" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,5,0" />
-                                            <ComboBox x:Name="CmbVoteTrigger" Width="122" FontSize="11" Padding="5,2" SelectionChanged="VoteOptions_Changed" />
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <Grid>
+                                                <TextBlock Text="投票限时" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" />
+                                                <TextBlock x:Name="TxtVoteDurationSec" HorizontalAlignment="Right" Text="3.0s" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextPrimary}" />
+                                            </Grid>
+                                            <Slider x:Name="SliderVoteDuration" Minimum="2.0" Maximum="5.0" Value="3.0" TickFrequency="0.5" IsSnapToTickEnabled="True" ValueChanged="VoteOptions_Changed" />
                                         </StackPanel>
-
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="开投权限" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,5,0" />
-                                            <ComboBox x:Name="CmbVotePermission" Width="168" FontSize="11" Padding="5,2" SelectionChanged="VoteOptions_Changed" />
-                                        </StackPanel>
-
-                                        <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="平票" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,5,0" />
-                                            <ComboBox x:Name="CmbTieBreaker" Width="92" FontSize="11" Padding="5,2" SelectionChanged="VoteOptions_Changed" />
+                                            <CheckBox x:Name="ChkVoteUnlimited" Style="{StaticResource LinearToggleSwitch}" Content="不限时" Margin="0,0,10,0" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
+                                            <CheckBox x:Name="ChkAllowDPadVote" Style="{StaticResource LinearToggleSwitch}" Content="含方向键" Margin="0,0,10,0" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
+                                            <CheckBox x:Name="ChkVoteLockHaptic" Style="{StaticResource LinearToggleSwitch}" IsChecked="True" Content="投票震动" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
                                         </StackPanel>
                                     </Grid>
 
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="14" />
-                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="136" />
                                         </Grid.ColumnDefinitions>
-
-                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="0">
                                             <Grid>
-                                                <TextBlock Text="投票限时" FontSize="10.5" Foreground="#64748B" />
-                                                <TextBlock x:Name="TxtVoteDurationSec" HorizontalAlignment="Right" Text="3.0s" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="#18181B" />
+                                                <TextBlock Text="摇杆死区" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" />
+                                                <TextBlock x:Name="TxtDeadzonePct" HorizontalAlignment="Right" Text="12%" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextPrimary}" />
                                             </Grid>
-                                            <Slider x:Name="SliderVoteDuration" Minimum="2.0" Maximum="5.0" Value="3.0" TickFrequency="0.5" IsSnapToTickEnabled="True" ValueChanged="VoteOptions_Changed" />
+                                            <Slider x:Name="SliderDeadzone" Minimum="0" Maximum="35" Value="12" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="SettingsControl_Changed" />
                                         </StackPanel>
-
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <CheckBox x:Name="ChkVoteUnlimited" Style="{StaticResource SwissSwitch}" IsChecked="False" Content="不限时" Margin="0,0,10,0" ToolTip="开启后投票不倒计时，直到所有玩家锁票或手动取消" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
-                                            <CheckBox x:Name="ChkAllowDPadVote" Style="{StaticResource SwissSwitch}" IsChecked="False" Content="含方向键" Margin="0,0,10,0" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
-                                            <CheckBox x:Name="ChkVoteLockHaptic" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="投票震动" ToolTip="投票开启提醒及锁票确认均触发震动" Checked="VoteOptions_Changed" Unchecked="VoteOptions_Changed" />
+                                        <StackPanel Grid.Column="2">
+                                            <Grid>
+                                                <TextBlock Text="扳机阈值" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" />
+                                                <TextBlock x:Name="TxtTriggerPct" HorizontalAlignment="Right" Text="10%" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextPrimary}" />
+                                            </Grid>
+                                            <Slider x:Name="SliderTrigger" Minimum="0" Maximum="50" Value="10" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="SettingsControl_Changed" />
                                         </StackPanel>
+                                        <ComboBox x:Name="CmbAnchor" Grid.Column="4" Style="{StaticResource LinearComboBox}" VerticalAlignment="Bottom" SelectionChanged="OverlayAnchor_Changed" />
                                     </Grid>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                        <CheckBox x:Name="ChkOverlayIdleBadge" Style="{StaticResource LinearToggleSwitch}" IsChecked="True" Content="常驻控场标" Margin="0,0,12,0" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
+                                        <CheckBox x:Name="ChkKeystrokeFeed" Style="{StaticResource LinearToggleSwitch}" IsChecked="False" Content="调试按键流" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
+                                    </StackPanel>
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
+                            </Expander>
+                        </StackPanel>
+                    </Border>
 
-                        <!-- Baton Pass, Haptics & Overlay Display Row -->
-                        <Grid Margin="0,0,0,7">
-                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Background="#FAF9F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="5" Padding="7,3" Margin="0,0,6,0">
-                                    <TextBlock Text="交棒: LB + RB" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold" Foreground="#18181B" />
-                                </Border>
-                                <Button Style="{StaticResource SwissButton}" Padding="8,4" FontSize="11" Content="手动交棒" Margin="0,0,5,0" Click="BtnManualBatonPass_Click" />
-                                <Button Style="{StaticResource SwissButton}" Padding="8,4" FontSize="11" Content="测试震动" Margin="0,0,8,0" Click="BtnTestHaptics_Click" />
-                                <CheckBox x:Name="ChkAntiConsec" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="防连丢(3s)" Margin="0,0,8,0" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
-                                <CheckBox x:Name="ChkHapticHandoff" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="接棒震动" Margin="0,0,8,0" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
-                                <CheckBox x:Name="ChkOverlayIdleBadge" Style="{StaticResource SwissSwitch}" IsChecked="True" Content="常驻控场标" ToolTip="平时在游戏顶部显示极简灵动岛，提醒走神队友当前轮到谁" Margin="0,0,8,0" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
-                                <CheckBox x:Name="ChkKeystrokeFeed" Style="{StaticResource SwissSwitch}" IsChecked="False" Content="调试按键流" ToolTip="默认关闭，仅调试时显示实时按键流水" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
-                            </WrapPanel>
-                        </Grid>
-
-                        <!-- Calibration & Overlay Anchor Row -->
+                    <!-- 实时输入时间流 -->
+                    <Border Grid.Row="4" Style="{StaticResource LinearCard}" Padding="16,10">
                         <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="156" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Grid.Column="0">
-                                <Grid>
-                                    <TextBlock Text="摇杆死区" FontSize="11" Foreground="#64748B" />
-                                    <TextBlock x:Name="TxtDeadzonePct" HorizontalAlignment="Right" Text="12%" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#18181B" />
-                                </Grid>
-                                <Slider x:Name="SliderDeadzone" Minimum="0" Maximum="35" Value="12" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="SettingsControl_Changed" />
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="2">
-                                <Grid>
-                                    <TextBlock Text="扳机阈值" FontSize="11" Foreground="#64748B" />
-                                    <TextBlock x:Name="TxtTriggerPct" HorizontalAlignment="Right" Text="10%" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#18181B" />
-                                </Grid>
-                                <Slider x:Name="SliderTrigger" Minimum="0" Maximum="50" Value="10" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="SettingsControl_Changed" />
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="4">
-                                <TextBlock Text="悬浮窗位置" FontSize="11" Foreground="#64748B" Margin="0,0,0,2" />
-                                <ComboBox x:Name="CmbAnchor" FontSize="11" Padding="6,2" SelectionChanged="OverlayAnchor_Changed" />
-                            </StackPanel>
-                        </Grid>
-                    </StackPanel>
-                </Border>
-
-                <!-- BOTTOM: Real-Time Input Stream Timeline (1P–3P) -->
-                <Border Grid.Row="4" Style="{StaticResource SwissCard}" Padding="12,8">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Margin="0,0,0,5">
-                            <TextBlock Text="实时输入时间流 (近 5 秒)" FontSize="12" FontWeight="Bold" Foreground="#18181B" />
-                            <TextBlock x:Name="TxtSpectatorVotesBar" HorizontalAlignment="Right" Text="投票: 就绪" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#64748B" />
-                        </Grid>
-
-                        <Border Grid.Row="1" Background="#FAF9F6" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" ClipToBounds="True">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="32" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <UniformGrid Grid.Column="0" Rows="3" Columns="1">
-                                    <TextBlock Text="1P" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#3B82F6" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    <TextBlock Text="2P" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#E05A47" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    <TextBlock Text="3P" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#10B981" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </UniformGrid>
-                                <Canvas x:Name="TimelineCanvas" Grid.Column="1" />
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0" Margin="0,0,0,6">
+                                <TextBlock Text="实时输入时间流 (5s)" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
+                                <TextBlock x:Name="TxtSpectatorVotesBar" HorizontalAlignment="Right" Text="投票: 就绪" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" />
                             </Grid>
-                        </Border>
-                    </Grid>
-                </Border>
+                            <Border Grid.Row="1" Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="6" ClipToBounds="True">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="28" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <UniformGrid Grid.Column="0" Rows="3" Columns="1">
+                                        <TextBlock Text="1P" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="Bold" Foreground="#3B82F6" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <TextBlock Text="2P" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="Bold" Foreground="#E05A47" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <TextBlock Text="3P" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="Bold" Foreground="#10B981" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </UniformGrid>
+                                    <Canvas x:Name="TimelineCanvas" Grid.Column="1" />
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
             </Grid>
         </Grid>
-    </Grid>
+    </Border>
 </Window>

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using TwdHotseat.App.Controls;
@@ -70,6 +71,7 @@ public partial class MainWindow : Window
 
         _settingsEnvelope = _configStore.Load();
         _config = MergerConfigStore.CloneConfig(MergerConfigStore.GetActiveProfile(_settingsEnvelope).Config);
+        ApplyActiveTheme(animate: false);
 
         _autoSaveTimer = new DispatcherTimer
         {
@@ -134,6 +136,18 @@ public partial class MainWindow : Window
 
         Loaded += (_, _) =>
         {
+            if (RootShell is not null && RootScale is not null)
+            {
+                RootShell.Opacity = 0;
+                RootScale.ScaleX = 0.985;
+                RootScale.ScaleY = 0.985;
+
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                RootShell.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+                RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.985, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+                RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.985, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+            }
+
             _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
             _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
             _overlay.Show();
@@ -152,6 +166,45 @@ public partial class MainWindow : Window
             try { _cloakService.DisposeAsync().AsTask().Wait(3000); } catch { }
             _overlay.Close();
         };
+    }
+
+    private void ApplyActiveTheme(bool animate)
+    {
+        ThemeManager.ApplyTheme(_settingsEnvelope.IsDarkTheme);
+        BtnThemeToggle.Content = _settingsEnvelope.IsDarkTheme ? "☀ 浅色" : "☾ 深色";
+
+        if (!animate || RootShell is null || RootScale is null)
+            return;
+
+        var fade = new DoubleAnimation(0.75, 1.0, TimeSpan.FromMilliseconds(220))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var scale = new DoubleAnimation(0.992, 1.0, TimeSpan.FromMilliseconds(240))
+        {
+            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.28 }
+        };
+
+        RootShell.BeginAnimation(OpacityProperty, fade);
+        RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
+        RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
+    }
+
+    private void BtnThemeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _settingsEnvelope.IsDarkTheme = !_settingsEnvelope.IsDarkTheme;
+        _configStore.Save(_settingsEnvelope);
+        ApplyActiveTheme(animate: true);
+    }
+
+    private void BtnMinimize_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Minimized;
+    }
+
+    private void BtnClose_Click(object sender, RoutedEventArgs e)
+    {
+        Close();
     }
 
     private void InitializeCombos()
@@ -446,7 +499,7 @@ public partial class MainWindow : Window
             _tokenBadges[i].Visibility = p.HasControlToken ? Visibility.Visible : Visibility.Collapsed;
             _playerCards[i].BorderBrush = p.HasControlToken
                 ? WireframeControllerControl.GetMorandiBrush(p.PlayerNumber)
-                : new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
+                : (TryFindResource("BorderSubtle") as Brush) ?? new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
             _playerCards[i].BorderThickness = new Thickness(p.HasControlToken ? 1.5 : 1);
             _playerCards[i].Opacity = p.Enabled ? 1.0 : 0.55;
 
