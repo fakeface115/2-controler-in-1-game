@@ -66,7 +66,12 @@ public enum VoteTriggerMode
     /// <summary>
     /// Keyboard hotkey only (F8).
     /// </summary>
-    KeyboardOnly = 2
+    KeyboardOnly = 2,
+
+    /// <summary>
+    /// User-captured custom button or combo on either controller.
+    /// </summary>
+    CustomCombo = 3
 }
 
 public enum VotePhase

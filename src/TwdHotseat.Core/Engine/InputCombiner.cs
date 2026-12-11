@@ -3,7 +3,8 @@ using TwdHotseat.Core.Models;
 namespace TwdHotseat.Core.Engine;
 
 /// <summary>
-/// Pure functions for combining two physical XInput states into a single virtual 1P Xbox 360 state.
+/// Pure functions for remapping physical XInput states and combining two players
+/// into a single virtual 1P Xbox 360 state.
 /// </summary>
 public static class InputCombiner
 {
@@ -24,6 +25,45 @@ public static class InputCombiner
         GamepadButtons.RightShoulder |
         GamepadButtons.RightThumb;
 
+    public static GamepadState ApplyRemap(GamepadState raw, GamepadRemapConfig? remap)
+    {
+        if (remap is null)
+            return raw;
+
+        GamepadButtons mappedButtons = GamepadButtons.None;
+        foreach (var srcBtn in GamepadRemapConfig.StandardButtons)
+        {
+            if (!raw.HasButton(srcBtn))
+                continue;
+
+            var target = remap.PhysicalToVirtual.TryGetValue(srcBtn, out var t) ? t : srcBtn;
+            mappedButtons |= target;
+        }
+
+        short lx = raw.LeftThumbX;
+        short ly = raw.LeftThumbY;
+        short rx = raw.RightThumbX;
+        short ry = raw.RightThumbY;
+
+        if (remap.SwapLeftRightSticks)
+        {
+            (lx, rx) = (rx, lx);
+            (ly, ry) = (ry, ly);
+        }
+
+        if (remap.InvertLeftStickY) ly = NegateAxis(ly);
+        if (remap.InvertRightStickY) ry = NegateAxis(ry);
+
+        return new GamepadState(
+            Buttons: mappedButtons,
+            LeftTrigger: raw.LeftTrigger,
+            RightTrigger: raw.RightTrigger,
+            LeftThumbX: lx,
+            LeftThumbY: ly,
+            RightThumbX: rx,
+            RightThumbY: ry);
+    }
+
     public static GamepadState CombineTurnBased(
         GamepadState p1,
         GamepadState p2,
@@ -38,21 +78,57 @@ public static class InputCombiner
         GamepadState p1,
         GamepadState p2,
         bool swapHalves,
-        int deadzone)
+        int deadzone,
+        SplitLayoutConfig? splitLayout = null)
     {
         var leftPlayer = ApplyStickDeadzone(swapHalves ? p2 : p1, deadzone);
         var rightPlayer = ApplyStickDeadzone(swapHalves ? p1 : p2, deadzone);
 
-        var buttons = (leftPlayer.Buttons & LeftHalfButtons) | (rightPlayer.Buttons & RightHalfButtons);
+        if (splitLayout is null)
+        {
+            var defaultButtons = (leftPlayer.Buttons & LeftHalfButtons) | (rightPlayer.Buttons & RightHalfButtons);
+            return new GamepadState(
+                Buttons: defaultButtons,
+                LeftTrigger: leftPlayer.LeftTrigger,
+                RightTrigger: rightPlayer.RightTrigger,
+                LeftThumbX: leftPlayer.LeftThumbX,
+                LeftThumbY: leftPlayer.LeftThumbY,
+                RightThumbX: rightPlayer.RightThumbX,
+                RightThumbY: rightPlayer.RightThumbY);
+        }
+
+        GamepadButtons buttons = GamepadButtons.None;
+        foreach (var btn in GamepadRemapConfig.StandardButtons)
+        {
+            var defaultOwner = (LeftHalfButtons & btn) != 0 ? SplitOwner.LeftHalf : SplitOwner.RightHalf;
+            var owner = splitLayout.ButtonOwners.GetValueOrDefault(btn, defaultOwner);
+
+            bool pressed = owner switch
+            {
+                SplitOwner.LeftHalf => leftPlayer.HasButton(btn),
+                SplitOwner.RightHalf => rightPlayer.HasButton(btn),
+                SplitOwner.Both => leftPlayer.HasButton(btn) || rightPlayer.HasButton(btn),
+                _ => false
+            };
+
+            if (pressed)
+                buttons |= btn;
+        }
+
+        var (lx, ly) = ResolveStick(leftPlayer.LeftThumbX, leftPlayer.LeftThumbY, rightPlayer.LeftThumbX, rightPlayer.LeftThumbY, splitLayout.LeftStickOwner);
+        var (rx, ry) = ResolveStick(leftPlayer.RightThumbX, leftPlayer.RightThumbY, rightPlayer.RightThumbX, rightPlayer.RightThumbY, splitLayout.RightStickOwner);
+
+        byte lt = ResolveTrigger(leftPlayer.LeftTrigger, rightPlayer.LeftTrigger, splitLayout.LeftTriggerOwner);
+        byte rt = ResolveTrigger(leftPlayer.RightTrigger, rightPlayer.RightTrigger, splitLayout.RightTriggerOwner);
 
         return new GamepadState(
             Buttons: buttons,
-            LeftTrigger: leftPlayer.LeftTrigger,
-            RightTrigger: rightPlayer.RightTrigger,
-            LeftThumbX: leftPlayer.LeftThumbX,
-            LeftThumbY: leftPlayer.LeftThumbY,
-            RightThumbX: rightPlayer.RightThumbX,
-            RightThumbY: rightPlayer.RightThumbY);
+            LeftTrigger: lt,
+            RightTrigger: rt,
+            LeftThumbX: lx,
+            LeftThumbY: ly,
+            RightThumbX: rx,
+            RightThumbY: ry);
     }
 
     public static GamepadState CombineCoopMerge(GamepadState p1, GamepadState p2, int deadzone)
@@ -89,6 +165,22 @@ public static class InputCombiner
         };
     }
 
+    private static (short X, short Y) ResolveStick(short lx, short ly, short rx, short ry, SplitOwner owner) => owner switch
+    {
+        SplitOwner.LeftHalf => (lx, ly),
+        SplitOwner.RightHalf => (rx, ry),
+        SplitOwner.Both => (PickLargerAxis(lx, rx), PickLargerAxis(ly, ry)),
+        _ => (0, 0)
+    };
+
+    private static byte ResolveTrigger(byte leftVal, byte rightVal, SplitOwner owner) => owner switch
+    {
+        SplitOwner.LeftHalf => leftVal,
+        SplitOwner.RightHalf => rightVal,
+        SplitOwner.Both => Math.Max(leftVal, rightVal),
+        _ => 0
+    };
+
     private static (short X, short Y) ApplyCircularDeadzone(short x, short y, int deadzone)
     {
         double magSq = (double)x * x + (double)y * y;
@@ -102,12 +194,24 @@ public static class InputCombiner
         return Math.Abs((int)a) >= Math.Abs((int)b) ? a : b;
     }
 
-    public static GamepadButtons VoteChoiceToButton(VoteChoice choice) => choice switch
+    private static short NegateAxis(short v)
     {
-        VoteChoice.Y => GamepadButtons.Y,
-        VoteChoice.X => GamepadButtons.X,
-        VoteChoice.A => GamepadButtons.A,
-        VoteChoice.B => GamepadButtons.B,
-        _ => GamepadButtons.A
-    };
+        return v == short.MinValue ? short.MaxValue : (short)-v;
+    }
+
+    public static GamepadButtons VoteChoiceToButton(VoteChoice choice, IReadOnlyList<VoteSlotBinding>? voteSlots = null)
+    {
+        int idx = (int)choice;
+        if (voteSlots is not null && idx >= 0 && idx < voteSlots.Count)
+            return voteSlots[idx].OutputButton;
+
+        return choice switch
+        {
+            VoteChoice.Y => GamepadButtons.Y,
+            VoteChoice.X => GamepadButtons.X,
+            VoteChoice.A => GamepadButtons.A,
+            VoteChoice.B => GamepadButtons.B,
+            _ => GamepadButtons.A
+        };
+    }
 }

@@ -1,3 +1,4 @@
+using System.Numerics;
 using TwdHotseat.Core.Models;
 
 namespace TwdHotseat.Core.Engine;
@@ -13,7 +14,7 @@ public sealed record EngineStepResult(
 
 /// <summary>
 /// Deterministic state machine managing Turn-Based exploration, QTE Mode B split control,
-/// Blind Voting with tie-breaking, and tactile handoff feedback.
+/// custom remapping, Blind Voting with tie-breaking, and tactile handoff feedback.
 /// </summary>
 public sealed class HotseatEngine
 {
@@ -44,10 +45,10 @@ public sealed class HotseatEngine
 
     private GamepadState _prevP1;
     private GamepadState _prevP2;
-    private bool _p1BackUsedInCombo;
-    private bool _p2BackUsedInCombo;
-    private int _p1BackHoldMs;
-    private int _p2BackHoldMs;
+    private bool _p1SingleVoteComboSuppressed;
+    private bool _p2SingleVoteComboSuppressed;
+    private int _p1SingleVoteHoldMs;
+    private int _p2SingleVoteHoldMs;
 
     public HotseatEngine(HotseatConfig config, Func<int, int>? randomNext = null)
     {
@@ -63,6 +64,7 @@ public sealed class HotseatEngine
     public void UpdateConfig(HotseatConfig newConfig)
     {
         _config = newConfig ?? throw new ArgumentNullException(nameof(newConfig));
+        RefreshDefaultStatus();
     }
 
     public void SetMode(PlayMode mode)
@@ -101,14 +103,10 @@ public sealed class HotseatEngine
     public FocusAction ToggleBlindVote()
     {
         if (_votePhase == VotePhase.Voting)
-        {
             return CancelBlindVote();
-        }
 
         if (_votePhase is VotePhase.Idle or VotePhase.Revealing)
-        {
             return StartBlindVote();
-        }
 
         return FocusAction.None;
     }
@@ -122,7 +120,7 @@ public sealed class HotseatEngine
         _wasTie = false;
         _tieResolvedBy = null;
         _phaseElapsedMs = 0;
-        _statusMessage = "盲投进行中：请各自按 Y / X / A / B";
+        _statusMessage = $"盲投进行中：请按 {FormatVotePrompt()}";
 
         if (_config.BorderlessFocusFreeze)
         {
@@ -154,9 +152,13 @@ public sealed class HotseatEngine
         return FocusAction.None;
     }
 
-    public EngineStepResult Step(GamepadState p1, GamepadState p2, int elapsedMs)
+    public EngineStepResult Step(GamepadState rawP1, GamepadState rawP2, int elapsedMs)
     {
         if (elapsedMs < 0) elapsedMs = 0;
+
+        // 0. Apply per-player physical->virtual remapping
+        var p1 = InputCombiner.ApplyRemap(rawP1, _config.P1Remap);
+        var p2 = InputCombiner.ApplyRemap(rawP2, _config.P2Remap);
 
         var pendingFocus = FocusAction.None;
 
@@ -198,7 +200,7 @@ public sealed class HotseatEngine
                 else
                 {
                     var btn = _winningChoice.HasValue
-                        ? InputCombiner.VoteChoiceToButton(_winningChoice.Value)
+                        ? InputCombiner.VoteChoiceToButton(_winningChoice.Value, _config.VoteSlots)
                         : GamepadButtons.None;
                     output = GamepadState.Neutral.WithButton(btn, true);
                 }
@@ -221,10 +223,11 @@ public sealed class HotseatEngine
                 break;
         }
 
-        // Strip trigger buttons if configured so they don't leak into the game
-        if (_config.VoteTrigger == VoteTriggerMode.BackButton)
+        // Strip single-button vote trigger (e.g. Back) so it doesn't leak into the game
+        var voteCombo = GetEffectiveVoteTriggerCombo();
+        if (IsSingleButton(voteCombo))
         {
-            output = output.WithButton(GamepadButtons.Back, false);
+            output = output.WithButton(voteCombo, false);
         }
 
         _prevP1 = p1;
@@ -251,99 +254,101 @@ public sealed class HotseatEngine
     private FocusAction ProcessControllerTriggers(GamepadState p1, GamepadState p2, int elapsedMs)
     {
         var focus = FocusAction.None;
+        var switchCombo = _config.SwitchTurnCombo;
+        var modeCombo = _config.ModeToggleCombo;
+        var voteCombo = GetEffectiveVoteTriggerCombo();
 
-        // Combo 1: Start + Back on either controller => Switch Turn / Swap Mode B Halves
-        bool p1StartBack = p1.HasButton(GamepadButtons.Start) && p1.HasButton(GamepadButtons.Back);
-        bool p1PrevStartBack = _prevP1.HasButton(GamepadButtons.Start) && _prevP1.HasButton(GamepadButtons.Back);
-        bool p2StartBack = p2.HasButton(GamepadButtons.Start) && p2.HasButton(GamepadButtons.Back);
-        bool p2PrevStartBack = _prevP2.HasButton(GamepadButtons.Start) && _prevP2.HasButton(GamepadButtons.Back);
+        bool switchTriggered = IsComboRising(p1, _prevP1, switchCombo) || IsComboRising(p2, _prevP2, switchCombo);
+        bool modeTriggered = IsComboRising(p1, _prevP1, modeCombo) || IsComboRising(p2, _prevP2, modeCombo);
 
-        if (p1StartBack) _p1BackUsedInCombo = true;
-        if (p2StartBack) _p2BackUsedInCombo = true;
-
-        if ((p1StartBack && !p1PrevStartBack) || (p2StartBack && !p2PrevStartBack))
+        if (switchTriggered && _votePhase is VotePhase.Idle or VotePhase.Revealing)
         {
-            if (_votePhase is VotePhase.Idle or VotePhase.Revealing)
-            {
-                SwitchTurnOrSwapHalves();
-            }
+            SwitchTurnOrSwapHalves();
         }
 
-        // Combo 2: L3 + R3 (LeftThumb + RightThumb) on either controller => Toggle TurnBased <-> QteSplitModeB
-        bool p1Thumbs = p1.HasButton(GamepadButtons.LeftThumb) && p1.HasButton(GamepadButtons.RightThumb);
-        bool p1PrevThumbs = _prevP1.HasButton(GamepadButtons.LeftThumb) && _prevP1.HasButton(GamepadButtons.RightThumb);
-        bool p2Thumbs = p2.HasButton(GamepadButtons.LeftThumb) && p2.HasButton(GamepadButtons.RightThumb);
-        bool p2PrevThumbs = _prevP2.HasButton(GamepadButtons.LeftThumb) && _prevP2.HasButton(GamepadButtons.RightThumb);
-
-        if ((p1Thumbs && !p1PrevThumbs) || (p2Thumbs && !p2PrevThumbs))
+        if (modeTriggered && _votePhase is VotePhase.Idle or VotePhase.Revealing)
         {
-            if (_votePhase is VotePhase.Idle or VotePhase.Revealing)
-            {
-                ToggleQteModeB();
-            }
+            ToggleQteModeB();
         }
 
-        // Voting Trigger
-        if (_config.VoteTrigger == VoteTriggerMode.BackButton)
-        {
-            bool p1Back = p1.HasButton(GamepadButtons.Back);
-            bool p1PrevBack = _prevP1.HasButton(GamepadButtons.Back);
-            if (p1Back)
-            {
-                _p1BackHoldMs += elapsedMs;
-                if (p1.HasButton(GamepadButtons.Start)) _p1BackUsedInCombo = true;
-            }
-            else if (p1PrevBack)
-            {
-                if (!_p1BackUsedInCombo && _p1BackHoldMs <= 650)
-                {
-                    focus = CombineFocus(focus, ToggleBlindVote());
-                }
-                _p1BackHoldMs = 0;
-                _p1BackUsedInCombo = false;
-            }
-            else
-            {
-                _p1BackHoldMs = 0;
-                _p1BackUsedInCombo = false;
-            }
+        if (voteCombo == GamepadButtons.None)
+            return focus;
 
-            bool p2Back = p2.HasButton(GamepadButtons.Back);
-            bool p2PrevBack = _prevP2.HasButton(GamepadButtons.Back);
-            if (p2Back)
+        if (IsSingleButton(voteCombo))
+        {
+            // Trigger on quick release if not part of another held combo (e.g. Start+Back)
+            if (StepSingleButtonTrigger(p1, _prevP1, voteCombo, switchCombo, modeCombo, elapsedMs, ref _p1SingleVoteHoldMs, ref _p1SingleVoteComboSuppressed) ||
+                StepSingleButtonTrigger(p2, _prevP2, voteCombo, switchCombo, modeCombo, elapsedMs, ref _p2SingleVoteHoldMs, ref _p2SingleVoteComboSuppressed))
             {
-                _p2BackHoldMs += elapsedMs;
-                if (p2.HasButton(GamepadButtons.Start)) _p2BackUsedInCombo = true;
-            }
-            else if (p2PrevBack)
-            {
-                if (!_p2BackUsedInCombo && _p2BackHoldMs <= 650)
-                {
-                    focus = CombineFocus(focus, ToggleBlindVote());
-                }
-                _p2BackHoldMs = 0;
-                _p2BackUsedInCombo = false;
-            }
-            else
-            {
-                _p2BackHoldMs = 0;
-                _p2BackUsedInCombo = false;
+                focus = CombineFocus(focus, ToggleBlindVote());
             }
         }
-        else if (_config.VoteTrigger == VoteTriggerMode.LbPlusRb)
+        else
         {
-            bool p1LbRb = p1.HasButton(GamepadButtons.LeftShoulder) && p1.HasButton(GamepadButtons.RightShoulder);
-            bool p1PrevLbRb = _prevP1.HasButton(GamepadButtons.LeftShoulder) && _prevP1.HasButton(GamepadButtons.RightShoulder);
-            bool p2LbRb = p2.HasButton(GamepadButtons.LeftShoulder) && p2.HasButton(GamepadButtons.RightShoulder);
-            bool p2PrevLbRb = _prevP2.HasButton(GamepadButtons.LeftShoulder) && _prevP2.HasButton(GamepadButtons.RightShoulder);
-
-            if ((p1LbRb && !p1PrevLbRb) || (p2LbRb && !p2PrevLbRb))
+            if (IsComboRising(p1, _prevP1, voteCombo) || IsComboRising(p2, _prevP2, voteCombo))
             {
                 focus = CombineFocus(focus, ToggleBlindVote());
             }
         }
 
         return focus;
+    }
+
+    private static bool StepSingleButtonTrigger(
+        GamepadState current,
+        GamepadState prev,
+        GamepadButtons triggerBtn,
+        GamepadButtons switchCombo,
+        GamepadButtons modeCombo,
+        int elapsedMs,
+        ref int holdMs,
+        ref bool suppressed)
+    {
+        bool heldNow = current.HasButton(triggerBtn);
+        bool heldPrev = prev.HasButton(triggerBtn);
+
+        bool otherComboHeld =
+            (switchCombo != GamepadButtons.None && switchCombo != triggerBtn && (switchCombo & triggerBtn) != 0 && current.HasButton(switchCombo)) ||
+            (modeCombo != GamepadButtons.None && modeCombo != triggerBtn && (modeCombo & triggerBtn) != 0 && current.HasButton(modeCombo)) ||
+            (current.Buttons & ~triggerBtn) != GamepadButtons.None;
+
+        if (heldNow)
+        {
+            holdMs += elapsedMs;
+            if (otherComboHeld) suppressed = true;
+            return false;
+        }
+
+        if (heldPrev)
+        {
+            bool fire = !suppressed && holdMs <= 650;
+            holdMs = 0;
+            suppressed = false;
+            return fire;
+        }
+
+        holdMs = 0;
+        suppressed = false;
+        return false;
+    }
+
+    private GamepadButtons GetEffectiveVoteTriggerCombo() => _config.VoteTrigger switch
+    {
+        VoteTriggerMode.BackButton => GamepadButtons.Back,
+        VoteTriggerMode.LbPlusRb => GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder,
+        VoteTriggerMode.KeyboardOnly => GamepadButtons.None,
+        VoteTriggerMode.CustomCombo => _config.VoteTriggerCombo,
+        _ => GamepadButtons.Back
+    };
+
+    private static bool IsComboRising(GamepadState current, GamepadState prev, GamepadButtons combo)
+    {
+        return combo != GamepadButtons.None && current.HasButton(combo) && !prev.HasButton(combo);
+    }
+
+    private static bool IsSingleButton(GamepadButtons mask)
+    {
+        return mask != GamepadButtons.None && BitOperations.PopCount((uint)mask) == 1;
     }
 
     private FocusAction StepVoting(GamepadState p1, GamepadState p2, int elapsedMs)
@@ -377,10 +382,7 @@ public sealed class HotseatEngine
             return FocusAction.None;
 
         if (!_p1Vote.HasValue && !_p2Vote.HasValue)
-        {
-            // Timed out with zero votes -> cancel cleanly
             return CancelBlindVote();
-        }
 
         ResolveVoteWinner();
         _completedVotes++;
@@ -406,7 +408,7 @@ public sealed class HotseatEngine
             _winningChoice = _p1Vote.Value;
             _wasTie = false;
             _tieResolvedBy = null;
-            _statusMessage = $"仅 P1 投票 -> 执行 [{_winningChoice}]";
+            _statusMessage = $"仅 P1 投票 -> 执行 [{FormatSlotOutput(_winningChoice.Value)}]";
             return;
         }
 
@@ -415,7 +417,7 @@ public sealed class HotseatEngine
             _winningChoice = _p2Vote.Value;
             _wasTie = false;
             _tieResolvedBy = null;
-            _statusMessage = $"仅 P2 投票 -> 执行 [{_winningChoice}]";
+            _statusMessage = $"仅 P2 投票 -> 执行 [{FormatSlotOutput(_winningChoice.Value)}]";
             return;
         }
 
@@ -427,40 +429,45 @@ public sealed class HotseatEngine
             _winningChoice = v1;
             _wasTie = false;
             _tieResolvedBy = null;
-            _statusMessage = $"一致选择 [{v1}]!";
+            _statusMessage = $"一致选择 [{FormatSlotOutput(v1)}]!";
             return;
         }
 
         _wasTie = true;
-        PlayerId winner;
-        switch (_config.TieBreaker)
+        PlayerId winner = _config.TieBreaker switch
         {
-            case TieBreakerRule.ActiveCaptain:
-                winner = _activeCaptain;
-                break;
-
-            case TieBreakerRule.Random:
-                winner = _randomNext(2) == 0 ? PlayerId.P1 : PlayerId.P2;
-                break;
-
-            case TieBreakerRule.Alternating:
-            default:
-                winner = _nextTieBreaker;
-                _nextTieBreaker = _nextTieBreaker == PlayerId.P1 ? PlayerId.P2 : PlayerId.P1;
-                break;
-        }
+            TieBreakerRule.ActiveCaptain => _activeCaptain,
+            TieBreakerRule.Random => _randomNext(2) == 0 ? PlayerId.P1 : PlayerId.P2,
+            _ => FlipNextTieBreaker()
+        };
 
         _tieResolvedBy = winner;
         _winningChoice = winner == PlayerId.P1 ? v1 : v2;
-        _statusMessage = $"平票 (P1:{v1} vs P2:{v2}) -> {winner} 拍板执行 [{_winningChoice}]!";
+        _statusMessage = $"平票 (P1:{FormatSlotOutput(v1)} vs P2:{FormatSlotOutput(v2)}) -> {winner} 拍板 [{FormatSlotOutput(_winningChoice.Value)}]!";
+    }
+
+    private PlayerId FlipNextTieBreaker()
+    {
+        var winner = _nextTieBreaker;
+        _nextTieBreaker = _nextTieBreaker == PlayerId.P1 ? PlayerId.P2 : PlayerId.P1;
+        return winner;
+    }
+
+    private VoteChoice? DetectRisingVoteChoice(GamepadState current, GamepadState previous)
+    {
+        var slots = _config.VoteSlots;
+        for (int i = 0; i < Math.Min(4, slots.Count); i++)
+        {
+            var btn = slots[i].InputButton;
+            if (btn != GamepadButtons.None && current.HasButton(btn) && !previous.HasButton(btn))
+                return (VoteChoice)i;
+        }
+        return null;
     }
 
     private void MaybeAutoRotateAfterVote()
     {
-        if (_config.AutoRotateEveryNVotes <= 0)
-            return;
-
-        if (_votesSinceRotate < _config.AutoRotateEveryNVotes)
+        if (_config.AutoRotateEveryNVotes <= 0 || _votesSinceRotate < _config.AutoRotateEveryNVotes)
             return;
 
         _votesSinceRotate = 0;
@@ -483,8 +490,7 @@ public sealed class HotseatEngine
             return;
 
         _explorationElapsedMs += elapsedMs;
-        int limitMs = _config.AutoRotateMinutes * 60_000;
-        if (_explorationElapsedMs >= limitMs)
+        if (_explorationElapsedMs >= _config.AutoRotateMinutes * 60_000)
         {
             _explorationElapsedMs = 0;
             _activeCaptain = _activeCaptain == PlayerId.P1 ? PlayerId.P2 : PlayerId.P1;
@@ -497,19 +503,24 @@ public sealed class HotseatEngine
     {
         return _mode switch
         {
-            PlayMode.QteSplitModeB => InputCombiner.CombineQteSplitModeB(p1, p2, _modeBHalvesSwapped, _config.StickDeadzone),
+            PlayMode.QteSplitModeB => InputCombiner.CombineQteSplitModeB(p1, p2, _modeBHalvesSwapped, _config.StickDeadzone, _config.SplitLayout),
             PlayMode.CoopMerge => InputCombiner.CombineCoopMerge(p1, p2, _config.StickDeadzone),
             _ => InputCombiner.CombineTurnBased(p1, p2, _activeCaptain, _config.StickDeadzone)
         };
     }
 
-    private static VoteChoice? DetectRisingVoteChoice(GamepadState current, GamepadState previous)
+    private string FormatVotePrompt()
     {
-        if (current.HasButton(GamepadButtons.Y) && !previous.HasButton(GamepadButtons.Y)) return VoteChoice.Y;
-        if (current.HasButton(GamepadButtons.X) && !previous.HasButton(GamepadButtons.X)) return VoteChoice.X;
-        if (current.HasButton(GamepadButtons.A) && !previous.HasButton(GamepadButtons.A)) return VoteChoice.A;
-        if (current.HasButton(GamepadButtons.B) && !previous.HasButton(GamepadButtons.B)) return VoteChoice.B;
-        return null;
+        if (_config.VoteSlots.Count == 4)
+        {
+            return string.Join(" / ", _config.VoteSlots.Select(s => s.InputButton));
+        }
+        return "Y / X / A / B";
+    }
+
+    private string FormatSlotOutput(VoteChoice choice)
+    {
+        return InputCombiner.VoteChoiceToButton(choice, _config.VoteSlots).ToString();
     }
 
     private void TriggerBuzz(PlayerId player, int durationMs)

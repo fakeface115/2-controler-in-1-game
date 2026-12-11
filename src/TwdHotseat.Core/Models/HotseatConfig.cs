@@ -2,6 +2,8 @@ namespace TwdHotseat.Core.Models;
 
 public sealed class HotseatConfig
 {
+    public string ProfileName { get; set; } = "行尸走肉：终极版 (默认)";
+
     public int P1Slot { get; set; } = 0;
     public int P2Slot { get; set; } = 1;
 
@@ -10,6 +12,29 @@ public sealed class HotseatConfig
 
     public VoteTriggerMode VoteTrigger { get; set; } = VoteTriggerMode.BackButton;
     public TieBreakerRule TieBreaker { get; set; } = TieBreakerRule.Alternating;
+
+    /// <summary>
+    /// Custom button / combo bindings (editable via GUI by pressing controller buttons).
+    /// </summary>
+    public GamepadButtons VoteTriggerCombo { get; set; } = GamepadButtons.Back;
+    public GamepadButtons ModeToggleCombo { get; set; } = GamepadButtons.LeftThumb | GamepadButtons.RightThumb;
+    public GamepadButtons SwitchTurnCombo { get; set; } = GamepadButtons.Start | GamepadButtons.Back;
+
+    /// <summary>
+    /// Per-player physical->virtual button & stick remapping.
+    /// </summary>
+    public GamepadRemapConfig P1Remap { get; set; } = new();
+    public GamepadRemapConfig P2Remap { get; set; } = new();
+
+    /// <summary>
+    /// Custom QTE Mode B left/right/both ownership rules.
+    /// </summary>
+    public SplitLayoutConfig SplitLayout { get; set; } = new();
+
+    /// <summary>
+    /// Four blind-vote slots (what button players press to vote -> what button virtual 1P outputs).
+    /// </summary>
+    public List<VoteSlotBinding> VoteSlots { get; set; } = CreateDefaultVoteSlots();
 
     /// <summary>
     /// When enabled, starting a vote steals window focus briefly so borderless TWD freezes while keeping choices visible.
@@ -55,4 +80,12 @@ public sealed class HotseatConfig
     /// Process name hint for auto-locating the game window.
     /// </summary>
     public string TargetProcessHint { get; set; } = "WDC";
+
+    public static List<VoteSlotBinding> CreateDefaultVoteSlots() =>
+    [
+        new VoteSlotBinding { Label = "选项 1 (上)", InputButton = GamepadButtons.Y, OutputButton = GamepadButtons.Y },
+        new VoteSlotBinding { Label = "选项 2 (左)", InputButton = GamepadButtons.X, OutputButton = GamepadButtons.X },
+        new VoteSlotBinding { Label = "选项 3 (下)", InputButton = GamepadButtons.A, OutputButton = GamepadButtons.A },
+        new VoteSlotBinding { Label = "选项 4 (右)", InputButton = GamepadButtons.B, OutputButton = GamepadButtons.B }
+    ];
 }
