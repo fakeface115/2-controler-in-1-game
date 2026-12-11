@@ -101,6 +101,7 @@ public sealed class HotseatCoordinator
     private bool _uiTriggerVoteRequested;
     private bool _uiCancelVoteRequested;
     private HardcoreVoteOutcome? _deferredUiOutcome;
+    private IReadOnlySet<int>? _lastConnectedPlayers;
 
     // Auto-execute virtual pulse after Hardcore Vote resolution
     private GamepadButtons? _pendingInjectedButton;
@@ -135,9 +136,9 @@ public sealed class HotseatCoordinator
     public int? TriggerManualBatonPassFromUi()
     {
         if (_hardcoreVotingActive) return null;
-        var enabled = GetEnabledPlayerNumbers();
-        if (enabled.Count <= 1) return null;
-        return AdvanceTokenToNext(enabled, bypassProtection: true, insideStep: false);
+        var passable = GetPassablePlayerNumbers(GetEnabledPlayerNumbers(), _lastConnectedPlayers);
+        if (passable.Count <= 1) return null;
+        return AdvanceTokenToNext(passable, bypassProtection: true, insideStep: false);
     }
 
     public void TriggerTestHapticsFromUi()
@@ -172,8 +173,10 @@ public sealed class HotseatCoordinator
         _totalElapsedMs += elapsedMs;
         _tokenHeldMs += elapsedMs;
 
-        EnsureValidActivePlayer();
+        _lastConnectedPlayers = connectedPlayers;
         var enabled = GetEnabledPlayerNumbers();
+        var passable = GetPassablePlayerNumbers(enabled, connectedPlayers);
+        EnsureValidActivePlayer(passable);
 
         // 1. Calibrate all enabled players
         var calibrated = new Dictionary<int, GamepadState>(4);
@@ -244,11 +247,11 @@ public sealed class HotseatCoordinator
                 }
             }
 
-            if (comboHeldNow && !comboHeldPrev && enabled.Count > 1)
+            if (comboHeldNow && !comboHeldPrev && passable.Count > 1)
             {
                 if (!_config.AntiConsecutivePass || (_tokenHeldMs >= _config.BatonCooldownMs && _hasValidInputSinceHandoff))
                 {
-                    handoffTo = AdvanceTokenToNext(enabled, bypassProtection: false, insideStep: true);
+                    handoffTo = AdvanceTokenToNext(passable, bypassProtection: false, insideStep: true);
                     calibrated[_activePlayerNumber] = activeCur.WithButton(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder, false);
                 }
                 else if (_totalElapsedMs - _lastBlockedToastMs >= 900)
@@ -834,17 +837,26 @@ public sealed class HotseatCoordinator
         return _activePlayerNumber;
     }
 
-    private void EnsureValidActivePlayer()
+    private void EnsureValidActivePlayer(IReadOnlyList<int>? passableOverride = null)
     {
-        var enabled = GetEnabledPlayerNumbers();
-        if (enabled.Count == 0)
+        var candidates = passableOverride ?? GetPassablePlayerNumbers(GetEnabledPlayerNumbers(), _lastConnectedPlayers);
+        if (candidates.Count == 0)
         {
             _activePlayerNumber = 1;
             return;
         }
 
-        if (!enabled.Contains(_activePlayerNumber))
-            _activePlayerNumber = enabled[0];
+        if (!candidates.Contains(_activePlayerNumber))
+            _activePlayerNumber = candidates[0];
+    }
+
+    private static List<int> GetPassablePlayerNumbers(List<int> enabled, IReadOnlySet<int>? connectedPlayers)
+    {
+        if (connectedPlayers is null || connectedPlayers.Count == 0)
+            return enabled;
+
+        var connectedEnabled = enabled.Where(p => connectedPlayers.Contains(p)).ToList();
+        return connectedEnabled.Count > 0 ? connectedEnabled : enabled;
     }
 
     private List<int> GetEnabledPlayerNumbers()

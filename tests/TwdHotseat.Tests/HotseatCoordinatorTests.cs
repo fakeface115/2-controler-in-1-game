@@ -374,4 +374,24 @@ public class HotseatCoordinatorTests
         var allowedAgain = coord.Step(new Dictionary<int, GamepadState> { [2] = triggerCombo }, 10);
         Assert.NotNull(allowedAgain.HardcoreVote);
     }
+
+    [Fact]
+    public void BatonPass_SkipsDisconnectedEnabledPlayer3P_CyclesOnlyConnectedPlayers()
+    {
+        var cfg = CreateThreePlayerConfig(); // 1P, 2P, 3P all Enabled = true
+        cfg.AntiConsecutivePass = false;
+        var coord = new HotseatCoordinator(cfg);
+
+        var connected = new HashSet<int> { 1, 2 }; // Only 2 physical controllers plugged in!
+        var passCombo = GamepadState.Neutral.WithButton(GamepadButtons.LeftShoulder | GamepadButtons.RightShoulder, true);
+
+        var r1 = coord.Step(new Dictionary<int, GamepadState> { [1] = passCombo }, 10, connected);
+        Assert.Equal(2, r1.ActivePlayerNumber);
+
+        coord.Step(new Dictionary<int, GamepadState>(), 10, connected);
+
+        // 2P passes baton -> MUST skip disconnected 3P and return to 1P!
+        var r2 = coord.Step(new Dictionary<int, GamepadState> { [2] = passCombo }, 10, connected);
+        Assert.Equal(1, r2.ActivePlayerNumber);
+    }
 }
