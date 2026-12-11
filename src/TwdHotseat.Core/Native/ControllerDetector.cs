@@ -112,6 +112,69 @@ public static class ControllerDetector
         byte[] buffer,
         uint bufferLength);
 
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    private static extern int CM_Locate_DevNodeW(out uint pdnDevInst, string pDeviceID, uint ulFlags);
+
+    [DllImport("cfgmgr32.dll")]
+    private static extern int CM_Get_Parent(out uint pdnDevInst, uint dnDevInst, uint ulFlags);
+
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    private static extern int CM_Get_Device_IDW(uint dnDevInst, char[] Buffer, int BufferLen, uint ulFlags);
+
+    public static bool IsVirtualAncestorId(string? instanceId)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId))
+            return false;
+
+        string id = instanceId.Trim();
+        return id.Contains("VIGEM", StringComparison.OrdinalIgnoreCase) ||
+               id.Contains("Nefarius", StringComparison.OrdinalIgnoreCase) ||
+               id.StartsWith(@"ROOT\", StringComparison.OrdinalIgnoreCase) ||
+               id.StartsWith(@"SWD\VIGEM", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Walks up the Windows PnP device tree (up to 6 hops) via cfgmgr32.dll to detect virtual
+    /// bus devices (e.g. ViGEmBus Xbox 360 virtual controllers whose grandparent is ROOT\SYSTEM\0001).
+    /// </summary>
+    public static bool IsVirtualBusDescendant(string? instancePath)
+    {
+        if (string.IsNullOrWhiteSpace(instancePath))
+            return false;
+
+        if (IsVirtualAncestorId(instancePath))
+            return true;
+
+        try
+        {
+            if (CM_Locate_DevNodeW(out uint devInst, instancePath, 0) != 0)
+                return false;
+
+            char[] buf = new char[512];
+            for (int hop = 0; hop < 6; hop++)
+            {
+                if (CM_Get_Parent(out uint parent, devInst, 0) != 0 || parent == 0)
+                    break;
+
+                if (CM_Get_Device_IDW(parent, buf, buf.Length, 0) == 0)
+                {
+                    int nul = Array.IndexOf(buf, '\0');
+                    string parentId = nul >= 0 ? new string(buf, 0, nul) : new string(buf);
+                    if (IsVirtualAncestorId(parentId))
+                        return true;
+                }
+
+                devInst = parent;
+            }
+        }
+        catch
+        {
+            // Ignore cfgmgr32 lookup failures on exotic setups
+        }
+
+        return false;
+    }
+
     public static List<DetectedPhysicalController> DetectPhysicalHidControllers()
     {
         var results = new List<DetectedPhysicalController>();
@@ -158,8 +221,10 @@ public static class ControllerDetector
             ushort pid = (ushort)info.dwProductId;
             var (product, manufacturer) = ReadHidStrings(devPath);
 
+            string? instancePath = HidHideService.ConvertRawInputPathToInstancePath(devPath);
             bool isViGEm = manufacturer.Contains("Nefarius", StringComparison.OrdinalIgnoreCase) ||
-                           product.Contains("ViGEm", StringComparison.OrdinalIgnoreCase);
+                           product.Contains("ViGEm", StringComparison.OrdinalIgnoreCase) ||
+                           IsVirtualBusDescendant(instancePath);
 
             var brand = ClassifyController(vid, pid, product);
             string display = !string.IsNullOrWhiteSpace(product) ? product : FormatBrandName(brand);

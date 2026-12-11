@@ -78,4 +78,15 @@ public class HidHideServiceTests
         // Ensure ViGEm virtual entry is properly flagged so it is never hidden
         Assert.Contains(parsed, d => d.IsViGEmVirtual && d.DeviceInstancePath.Contains("1234ABCD", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public void IsVirtualAncestorId_DetectsViGEmAndRootSystem_AllowsPhysicalUsbParents()
+    {
+        Assert.True(ControllerDetector.IsVirtualAncestorId(@"ROOT\SYSTEM\0001"));
+        Assert.True(ControllerDetector.IsVirtualAncestorId(@"SWD\VIGEM\{00000000-0000-0000-0000-000000000000}"));
+        Assert.True(ControllerDetector.IsVirtualAncestorId(@"USB\Nefarius_Virtual\01"));
+
+        Assert.False(ControllerDetector.IsVirtualAncestorId(@"USB\VID_045E&PID_028E\Flydigi_VADER3"));
+        Assert.False(ControllerDetector.IsVirtualAncestorId(@"USB\ROOT_HUB30\4&123456&0&0"));
+    }
 }

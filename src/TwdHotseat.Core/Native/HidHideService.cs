@@ -77,7 +77,11 @@ public static partial class HidHideService
 
         string gamingJson = RunCliReadOnly(cliPath, "--dev-gaming");
         var fromCli = ParseGamingDevicesJson(gamingJson)
-            .Where(d => d.IsPresent && d.IsGamingDevice && !d.IsViGEmVirtual && !string.IsNullOrWhiteSpace(d.DeviceInstancePath));
+            .Where(d => d.IsPresent &&
+                        d.IsGamingDevice &&
+                        !d.IsViGEmVirtual &&
+                        !string.IsNullOrWhiteSpace(d.DeviceInstancePath) &&
+                        !ControllerDetector.IsVirtualBusDescendant(d.DeviceInstancePath));
 
         var rawFallback = DetectPhysicalDevicesViaRawInputFallback();
 
@@ -167,16 +171,23 @@ $cli = '{{escapedCli}}'
 $app = '{{escapedApp}}'
 $paths = @()
 
+function Test-IsVirtualPnP([string]$instanceId) {
+    $curr = $instanceId
+    for ($hop = 0; $hop -lt 6; $hop++) {
+        if ([string]::IsNullOrWhiteSpace($curr)) { break }
+        if ($curr -match 'VIGEM|Nefarius' -or $curr -like 'ROOT\*' -or $curr -like 'SWD\VIGEM*') { return $true }
+        $curr = [string](Get-PnpDeviceProperty -InstanceId $curr -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue).Data
+    }
+    return $false
+}
+
 try {
     $hids = Get-PnpDevice -Class HIDClass -Status OK -ErrorAction SilentlyContinue |
         Where-Object { $_.FriendlyName -match '游戏控制器|game controller|XINPUT|Gamepad|Joystick|DualSense|DualShock|Pro Controller' }
     foreach ($dev in $hids) {
         $id = [string]$dev.InstanceId
         if ([string]::IsNullOrWhiteSpace($id)) { continue }
-        $parent = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue).Data
-        $pStr = [string]$parent
-        if ($pStr -match 'VIGEM|Nefarius' -or $pStr -like 'ROOT\*' -or $pStr -like 'SWD\VIGEM*') { continue }
-        if ($id -match 'VIGEM|Nefarius' -or $id -like 'ROOT\*' -or $id -like 'SWD\VIGEM*') { continue }
+        if (Test-IsVirtualPnP $id) { continue }
         $paths += $id
     }
 } catch {}
@@ -187,6 +198,16 @@ $paths += @(
 
 $paths = $paths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() } | Select-Object -Unique
 if ($paths.Count -eq 0) { exit 3 }
+
+# Clear stale/virtual entries (e.g. accidentally hidden ViGEm virtual Xbox 360) before applying current physical list
+try {
+    $existingOut = & $cli --dev-list 2>$null
+    foreach ($line in $existingOut) {
+        if ($line -match '--dev-hide\s+"([^"]+)"') {
+            & $cli --dev-unhide "$($Matches[1])" | Out-Null
+        }
+    }
+} catch {}
 
 & $cli --app-reg "$app" | Out-Null
 foreach ($ip in $paths) {
