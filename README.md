@@ -1,53 +1,95 @@
-# 多手柄虚拟合并辅助工具 | Gamepad Merger Utility
+<div align="center">
+
+# TWD HUB · 多手柄虚拟合并与剧情热座助手
+
+**把 2–3 把任意实体手柄合并为 1 个虚拟 Xbox 360 控制器，让 Steam 单人剧情游戏秒变“本地多人协作 / 投票整活”！**
 
 [![Build and Test](https://github.com/fakeface115/2-controler-in-1-game/actions/workflows/ci.yml/badge.svg)](https://github.com/fakeface115/2-controler-in-1-game/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![.NET 9](https://img.shields.io/badge/.NET-9.0%20WPF-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
+[![Windows 10/11](https://img.shields.io/badge/OS-Windows%2010%2F11%20x64-0078D6?logo=windows)](https://github.com/fakeface115/2-controler-in-1-game)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10B981.svg)](LICENSE)
 
-基于 **瑞士工业极简风（Analogue OS / Dieter Rams 启发）** 打造的桌面工具，将 2–4 把实体手柄合并为 **1 个虚拟 Xbox 360 控制器**，实现零延迟轮流控场、QTE 救场、键位拆分与观众投票体验。
+[快速上手](#-3-步快速上手) · [核心玩法](#-四大核心玩法模式) · [游戏内悬浮窗](#-灵动岛游戏内悬浮窗) · [快捷键](#-全局快捷键) · [源码构建](#-源码构建与测试)
 
----
-
-## 核心特性
-
-1. **250Hz 独立高频采集线程 + 60fps 极简 UI 渲染解耦**
-   - `MergerRunner` 以 250Hz (`4ms`) 采集 XInput 状态，独立驱动 `ViGEmBus` 虚拟 Xbox 360 手柄。
-   - **左栏 2×2 实体手柄检测**：独立显示 `1P`–`4P`（莫兰迪色标 `#3B82F6` / `#E05A47` / `#10B981` / `#D97706`）、设备型号、延迟与电量、实时线框按键与摇杆十字准星。
-   - **右栏虚拟输出监视器 & 输入时间流**：实时显示合并输出与输入来源标注（如 `A [1P]`、`RT [2P]`）以及 4 轨道实时脉冲时间轴。
-2. **4 种合作控制模式**
-   - **剧情热座 (Story Hotseat)**：仅当前控场玩家操作游戏；其余观众按 `A/B/X/Y` 或方向键即可实时投票。
-   - **QTE 救场 (QTE Rescue)**：摇杆/扳机归当前控场玩家，`A/B/X/Y` 面向所有已启用玩家透传救场。
-   - **键位拆分 (Split-Key)**：拆分左右摇杆、扳机与按键分工（如 `1P: LS + X/Y + LB/LT`，`2P: RS + A/B + RB/RT`）。
-   - **自由合并 (Free Merge)**：所有已启用手柄输入合并汇总输出。
-3. **交棒控制 (`LB + RB`) & 防连丢保护 & 双脉冲触觉反馈**
-   - 当前控场玩家同时按下 `LB + RB` 按轮询顺序移交控制权（`1P → 2P → 3P → 4P → 1P`）。
-   - 开启**防连丢保护**后，接棒方需持有满 **3 秒** 且完成至少 **1 次有效按键/摇杆操作** 才允许再次交棒。
-   - 交棒瞬间仅向新控场玩家的物理手柄发送轻柔双短震（`80ms 震 → 60ms 停 → 80ms 震`）。
-4. **瞬态游戏内悬浮窗 (`OverlayWindow`)**
-   - 空闲时 100% 透明不可见，默认**右下角 24px 边距**，鼠标穿透且不抢焦点。
-   - 支持**瞬态按键流水**（`1P · A`，最多 5 条，1.5s 渐隐，300ms 連按 `×2` 去重）、**交棒提示**（`控制权 → 2P`）与**观众投票气泡**（`[A] 2P 4P | [B] 3P`，5 秒无操作消失或控场者按 `A/B/X/Y` 立刻清除）。
+</div>
 
 ---
 
-## 全局快捷键
+## 为什么做这个工具？
+
+玩《行尸走肉：终极版》《底特律：变人》《黑相集》这类单人剧情 / QTE 选择游戏时，经常遇到两个痛点：
+1. **想和朋友/对象同屏一起玩**：传统只能“你玩一章我玩一章”递手柄，缺少参与感；
+2. **多只手柄插电脑游戏直接乱套**：游戏和 Steam 同时识别多把物理手柄，互相抢控、弹窗冲突。
+
+**TWD HUB** 通过 `ViGEmBus` 虚拟出唯一 1 个标准 Xbox 360 手柄输出给游戏，并用 `HidHide` 在底层隐藏物理手柄（防止游戏双识别），让你随时用 **交接棒、硬核锁票、QTE 合力救场** 一起打通单人游戏。
+
+---
+
+## ✨ 核心特性
+
+- **⚡ 250Hz 高频独立采集 + 零阻塞 UI**
+  输入采集线程（`4ms` 轮询）与 60fps WPF 界面完全解耦，实时显示 `1P–3P` 线框按键、摇杆坐标、电量与虚拟输出流来源（如 `A [1P]`、`RT [2P]`）。
+- **🛡️ 一键防抢独占保护（ViGEmBus + HidHide）**
+  自动识别 XInput / HID 物理手柄并排除虚拟总线节点，将本程序加入白名单、对游戏与 Steam 隐藏真实手柄，并附带 `--watchdog` 伴生守护，异常退出自动恢复手柄可见。
+- **🎮 四大合作控制模式**
+  - **剧情热座（Story Hotseat）**：只有当前控场玩家的操作进游戏；随时 `LB + RB` 顺时针交棒给下一位（含 **3 秒防连丢保护** + 接棒手柄 **双短震动提示**）。
+  - **QTE 救场（QTE Rescue）**：移动摇杆与扳机归控场玩家，关键 QTE 时所有玩家的 `A / B / X / Y` 同时透传帮忙连打。
+  - **键位拆分（Split-Key）**：半边合体协作（`1P` 管左摇杆/十字键/LB/LT，`2P` 管右摇杆/ABXY/RB/RT）。
+  - **自由合并（Free Merge）**：所有已启用手柄输入实时并集输出。
+- **🗳️ 硬核锁票 & 建议气泡**
+  - **硬核锁票（落子无悔）**：按 `View / Back`（支持 `View+Start` 防误触）全员冻结输入开启投票（支持 **2–5 秒限时** 或 **不限时**），每人锁定后不可反悔（带锁票震动反馈），全员投完提前结算自动按下最高票，**平票支持随机抽取或控场优先**。
+  - **观众建议气泡**：观众随时按 `A/B/X/Y` 或方向键在悬浮窗展示建议，控场玩家做出选择后自动清屏。
+
+---
+
+## 🏝️ 灵动岛游戏内悬浮窗
+
+- **默认顶部居中灵动岛**（可选四角停靠或自定义拖拽），**鼠标穿透、永不抢游戏焦点**。
+- **自由缩放与细节调节**：支持主界面实时拖动 **75%–180% 整体缩放**、**30%–100% 透明度**、**0–80px 贴边距**、**模式标签开关**、**交棒大横幅开关与停留时长**，边调边预览，配置自动保存到本地。
+
+---
+
+## 🚀 3 步快速上手
+
+1. **安装虚拟手柄驱动（仅首次需要）**
+   下载发布包后，右键以管理员身份运行目录里的 `scripts\install-drivers.bat` 安装 **ViGEmBus** 与 **HidHide**（或前往官方 Release 安装），安装后建议重启一次电脑。
+2. **插上手柄启动 `TwdHotseat.exe`**
+   连接 2–3 把手柄，在「设备总览」确认 `1P / 2P` 正常识别并响应。
+3. **开启防抢保护并打开游戏**
+   确保「防抢保护」处于开启状态，再打开 Steam / 游戏（游戏内只会出现 1 只虚拟 Xbox 360 手柄，互不抢控）。
+
+---
+
+## ⌨️ 全局快捷键
 
 | 快捷键 | 功能 |
 | --- | --- |
-| `Ctrl + Shift + H` | 显示 / 隐藏悬浮窗 |
-| `Ctrl + Shift + L` | 解锁 / 锁定悬浮窗虚线框拖动 |
+| `Ctrl + Shift + H` | 显示 / 隐藏游戏内悬浮窗 |
+| `Ctrl + Shift + L` | 解锁 / 锁定悬浮窗位置拖拽框 |
 | `Ctrl + Shift + M` | 暂停 / 恢复手柄合并输出 |
-| `LB + RB`（控场手柄） | 移交控制权给下一位玩家 |
+| `LB + RB`（控场手柄） | 顺时针移交控制权给下一位已连接玩家 |
+| `View + Start`（或设置项） | 开启剧情硬核锁票投票 |
 
 ---
 
-## 前置驱动
+## 🛠️ 源码构建与测试
 
-需安装 Nefarius 开源驱动 **ViGEmBus** 与 **HidHide**（点击软件顶部栏 `防抢保护` 按钮可一键检测并提权配置白名单与实体手柄隐藏）：
-- ViGEmBus: https://github.com/nefarius/ViGEmBus/releases
-- HidHide: https://github.com/nefarius/HidHide/releases
-- 或运行 [scripts/install-drivers.bat](scripts/install-drivers.bat)
+需要 [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)（Windows x64）：
 
-## 构建与测试 (.NET 9 SDK)
 ```powershell
 dotnet build TwdHotseat.sln -c Release
-dotnet test TwdHotseat.sln -c Release --no-build
+dotnet test tests\TwdHotseat.Tests\TwdHotseat.Tests.csproj -c Release --no-build
 ```
+
+打包独立单文件可执行程序：
+
+```powershell
+dotnet publish src\TwdHotseat.App\TwdHotseat.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o publish\TwdHotseat-win-x64
+```
+
+---
+
+## 💖 支持作者 / 反馈
+
+如果这个小工具让你和朋友、另一半玩单机剧情游戏更开心，欢迎给仓库点一颗 **Star ⭐**！
+遇到兼容问题或想提新功能建议，欢迎在 [Issues](https://github.com/fakeface115/2-controler-in-1-game/issues) 反馈。
