@@ -35,7 +35,12 @@ public partial class MainWindow : Window
 
     private readonly OverlayWindow _overlay = new();
     private readonly MergerRunner _runner;
-    private readonly GamepadCloakService _cloakService = new();
+    private readonly HardwareMonitor _hardware;
+    private readonly DispatcherTimer _hardwareTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private bool _monitoring;
+    private bool _closing;
+    private bool _cleanupComplete;
+    private string? _lastNotice;
     private readonly DispatcherTimer _uiRenderTimer;
     private readonly DispatcherTimer _autoSaveTimer;
 
@@ -94,6 +99,8 @@ public partial class MainWindow : Window
         var reader = new XInputControllerReader();
         var sink = new ViGEmOutputSink();
         _runner = new MergerRunner(reader, sink, _config);
+        _hardware = new HardwareMonitor(_runner, sink);
+        _hardwareTimer.Tick += async (_, _) => await RefreshHardwareAsync();
 
         // Decoupled overlay events (direct from 250Hz runner -> OverlayWindow)
         _runner.KeystrokeRaised += ev => _overlay.Dispatcher.BeginInvoke(() => _overlay.PushKeystroke(ev));
@@ -155,19 +162,33 @@ public partial class MainWindow : Window
             _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
             _overlay.Show();
 
-            _runner.Start();
-            _ = InitializeCloakOnStartupAsync();
+            _hardwareTimer.Start();
+            _ = RefreshHardwareAsync();
             _uiRenderTimer.Start();
         };
 
-        Closing += (_, _) =>
+        Closing += async (_, args) =>
         {
+            if (_cleanupComplete) return;
+            args.Cancel = true;
+            if (_closing) return;
+            _closing = true;
+            IsEnabled = false;
+            _hardwareTimer.Stop();
             _autoSaveTimer.Stop();
-            SaveActiveProfileNow();
             _uiRenderTimer.Stop();
-            _runner.Dispose();
-            try { _cloakService.DisposeAsync().AsTask().Wait(3000); } catch { }
-            _overlay.Close();
+            await Task.Yield();
+            try
+            {
+                await Task.Run(async () => await _hardware.DisposeAsync());
+            }
+            finally
+            {
+                SaveActiveProfileNow();
+                _overlay.Close();
+                _cleanupComplete = true;
+                Close();
+            }
         };
     }
 
@@ -528,12 +549,17 @@ public partial class MainWindow : Window
         TxtHeaderTelemetry.Text = $"{snap.LatencyMs:0.0} ms  ·  {snap.SampleRateHz} Hz";
         TxtVirtualSlotTag.Text = _runner.Sink.VirtualUserIndex is int vs
             ? $"XInput Slot {vs + 1}"
-            : "Preview";
+            : _runner.Sink.IsConnected ? "等待槽位" : "Preview";
 
         if (snap.IsMergingPaused)
         {
             DotVirtualStatus.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
             TxtVirtualStatus.Text = "已暂停 · Ctrl+Shift+M 恢复";
+        }
+        else if (_runner.Sink.IsConnected && _runner.Sink.VirtualUserIndex is null)
+        {
+            DotVirtualStatus.Fill = Brushes.Orange;
+            TxtVirtualStatus.Text = "虚拟槽位未确认，已暂停合并";
         }
         else if (_runner.Sink.IsConnected)
         {
@@ -573,6 +599,7 @@ public partial class MainWindow : Window
                 ? $"{p.LatencyMs:0.0} ms · {p.Battery.DisplayText}"
                 : "离线";
             _modelTexts[i].Text = p.Enabled ? p.ModelName : (p.IsConnected ? $"{p.ModelName} (已禁用)" : "已禁用");
+            _slotButtons[i].IsEnabled = p.Enabled;
             _slotButtons[i].Content = p.XInputSlot >= 0 ? $"Slot {p.XInputSlot + 1}" : "未分配";
         }
 
@@ -715,7 +742,6 @@ public partial class MainWindow : Window
 
         ApplyConfigToUi(_config);
         _runner.UpdateConfig(_config);
-        _runner.AutoAssignPhysicalSlots();
 
         _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
         _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
@@ -888,7 +914,6 @@ public partial class MainWindow : Window
             _config.Players[i].Nickname = string.IsNullOrEmpty(nick) ? $"{i + 1}P" : nick;
         }
 
-        _runner.AutoAssignPhysicalSlots();
         _runner.UpdateConfig(_config);
         ScheduleAutoSave();
     }
@@ -898,16 +923,7 @@ public partial class MainWindow : Window
         if (sender is not Button btn || !int.TryParse(btn.Tag?.ToString(), out int playerNum))
             return;
 
-        var p = _config.Players.FirstOrDefault(x => x.PlayerNumber == playerNum);
-        if (p is null) return;
-
-        int? virt = _runner.Sink.VirtualUserIndex;
-        for (int step = 0; step < 4; step++)
-        {
-            p.XInputSlot = (p.XInputSlot + 1) % 4;
-            if (p.XInputSlot != virt) break;
-        }
-        _runner.UpdateConfig(_config);
+        _runner.CyclePhysicalSlot(playerNum);
         ScheduleAutoSave();
     }
 
@@ -974,20 +990,46 @@ public partial class MainWindow : Window
 
     // ==================== DRIVER & HIDHIDE 1-CLICK PROTECTION ====================
 
-    private static string ResolveAppExePath()
+    private async Task RefreshHardwareAsync(bool? enable = null)
     {
-        string exeCandidate = System.IO.Path.Combine(AppContext.BaseDirectory, "TwdHotseat.exe");
-        return File.Exists(exeCandidate) ? exeCandidate : (Environment.ProcessPath ?? exeCandidate);
-    }
-
-    private async Task InitializeCloakOnStartupAsync()
-    {
-        await RefreshDriverAndHidHideStatusAsync();
-        if (_driversReady && _cloakService.IsDriverReady)
+        if (_hidGuardBusy || _closing) return;
+        _hidGuardBusy = true;
+        BtnHidHideGuard.IsEnabled = false;
+        try
         {
-            // Always reconcile HidHide rules, whitelist, and crash-recovery watchdog on startup
-            // even if IsActive was left true by an older version or interrupted session.
-            await EnableCloakFlowAsync(showDialogOnFinish: false);
+            var status = await _hardware.RefreshAsync(enable);
+            if (_closing) return;
+            _driversReady = status.DriversReady;
+            _hidProtected = status.Protected;
+            _monitoring = status.Monitoring;
+            UpdateHidHideVisualBadges();
+            if (_monitoring && !_hidProtected && _driversReady)
+            {
+                BtnHidHideGuard.Content = "关闭保护";
+                TxtHidHideState.Text = TxtSidebarCloak.Text = _runner.Sink.VirtualUserIndex.HasValue
+                    ? "等待手柄接入" : "等待虚拟手柄";
+            }
+            if (status.Error != null)
+                TxtHidHideState.Text = TxtSidebarCloak.Text = "保护异常";
+            if (status.Result != null || status.Error != null)
+            {
+                string message = status.Error ?? status.Result!.SummaryMessage;
+                bool warn = status.Error != null || status.Result is { NeedsRestart: true } or { SteamInWhitelistWarning: true };
+                if (status.Result?.SteamInWhitelistWarning == true)
+                    message += " Steam 在白名单中，仍可读取物理手柄。";
+                TxtHidHideState.ToolTip = message;
+                if (enable.HasValue)
+                    MessageBox.Show(this, message, "防抢保护", MessageBoxButton.OK,
+                        warn ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                else if (_config.OverlayEnabled && message != _lastNotice)
+                    _overlay.ShowToast(new OverlayToastEvent(message, warn ? OverlayToastTone.Warning : OverlayToastTone.Info, 2400));
+                _lastNotice = message;
+            }
+        }
+        finally
+        {
+            _hidGuardBusy = false;
+            BtnHidHideGuard.IsEnabled = true;
         }
     }
 
@@ -1036,20 +1078,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task RefreshDriverAndHidHideStatusAsync()
-    {
-        var (report, cloakActive) = await Task.Run(() =>
-        {
-            var r = DriverDetector.Detect();
-            bool active = r.AllReady && _cloakService.IsCloakActive;
-            return (r, active);
-        });
-
-        _driversReady = report.AllReady;
-        _hidProtected = _driversReady && cloakActive;
-        UpdateHidHideVisualBadges();
-    }
-
     private async void BtnHidHideGuard_Click(object sender, RoutedEventArgs e)
     {
         if (_hidGuardBusy) return;
@@ -1072,85 +1100,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_hidProtected)
-        {
-            _hidGuardBusy = true;
-            BtnHidHideGuard.IsEnabled = false;
-            BtnHidHideGuard.Content = "正在恢复物理手柄...";
-            try
-            {
-                var res = await _cloakService.DisableCloakAsync();
-                _hidProtected = res.IsCloakActive;
-                await Task.Delay(350);
-                _runner.ReconcilePhysicalSlotsAfterDeviceChange();
-                if (_config.OverlayEnabled)
-                {
-                    _overlay.ShowToast(new OverlayToastEvent(res.SummaryMessage, OverlayToastTone.Info, 1800));
-                }
-            }
-            finally
-            {
-                _hidGuardBusy = false;
-                BtnHidHideGuard.IsEnabled = true;
-                UpdateHidHideVisualBadges();
-            }
-            return;
-        }
-
-        await EnableCloakFlowAsync(showDialogOnFinish: true);
-    }
-
-    private async Task EnableCloakFlowAsync(bool showDialogOnFinish)
-    {
-        if (_hidGuardBusy) return;
-        _hidGuardBusy = true;
-        BtnHidHideGuard.IsEnabled = false;
-        BtnHidHideGuard.Content = "正在重建设备栈...";
-        TxtHidHideState.Text = "正在隐藏...";
-
-        try
-        {
-            var result = await _cloakService.EnableCloakAsync(
-                reconnectVirtualWhileDisabledAsync: () => Task.Run(() => _runner.ReconnectVirtualController()));
-
-            _hidProtected = result.IsCloakActive;
-            await Task.Delay(350);
-            _runner.ReconcilePhysicalSlotsAfterDeviceChange();
-
-            if (result.SteamInWhitelistWarning)
-            {
-                if (_config.OverlayEnabled)
-                {
-                    _overlay.ShowToast(new OverlayToastEvent("发现 steam.exe 在 HidHide 白名单，已自动移除", OverlayToastTone.Warning, 2200));
-                }
-                _cloakService.RemoveSteamFromWhitelist();
-            }
-
-            if (showDialogOnFinish)
-            {
-                if (result.Success)
-                {
-                    MessageBox.Show(this,
-                        $"{result.SummaryMessage}\n\n已开启崩溃兜底守护，关闭本软件时会自动恢复物理手柄。",
-                        "防抢保护已开启",
-                        MessageBoxButton.OK,
-                        result.NeedsRestart ? MessageBoxImage.Warning : MessageBoxImage.Information);
-                }
-                else
-                {
-                    MessageBox.Show(this, result.SummaryMessage, "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
-            }
-            else if (result.Success && _config.OverlayEnabled)
-            {
-                _overlay.ShowToast(new OverlayToastEvent($"防抢已就绪 · 已隐藏 {result.HiddenCount} 节点", OverlayToastTone.Success, 1800));
-            }
-        }
-        finally
-        {
-            _hidGuardBusy = false;
-            BtnHidHideGuard.IsEnabled = true;
-            UpdateHidHideVisualBadges();
-        }
+        await RefreshHardwareAsync(!_monitoring);
     }
 }

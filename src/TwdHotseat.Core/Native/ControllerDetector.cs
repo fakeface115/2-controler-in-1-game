@@ -1,7 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using TwdHotseat.Core.Engine;
 using TwdHotseat.Core.Models;
+using TwdHotseat.Core.Services;
 
 namespace TwdHotseat.Core.Native;
 
@@ -45,7 +47,8 @@ public static class ControllerDetector
         public uint dwType;
     }
 
-    [StructLayout(LayoutKind.Explicit)]
+    // RID_DEVICE_INFO includes a union whose largest member is RID_DEVICE_INFO_KEYBOARD.
+    [StructLayout(LayoutKind.Explicit, Size = 32)]
     private struct RidDeviceInfo
     {
         [FieldOffset(0)] public uint cbSize;
@@ -112,68 +115,23 @@ public static class ControllerDetector
         byte[] buffer,
         uint bufferLength);
 
-    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
-    private static extern int CM_Locate_DevNodeW(out uint pdnDevInst, string pDeviceID, uint ulFlags);
-
-    [DllImport("cfgmgr32.dll")]
-    private static extern int CM_Get_Parent(out uint pdnDevInst, uint dnDevInst, uint ulFlags);
-
-    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
-    private static extern int CM_Get_Device_IDW(uint dnDevInst, char[] Buffer, int BufferLen, uint ulFlags);
-
-    public static bool IsVirtualAncestorId(string? instanceId)
+    // Optional XInput 1.4 extension used by SDL. Never infer identity from enumeration order.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ExtendedCapabilities
     {
-        if (string.IsNullOrWhiteSpace(instanceId))
-            return false;
-
-        string id = instanceId.Trim();
-        return id.Contains("VIGEM", StringComparison.OrdinalIgnoreCase) ||
-               id.Contains("Nefarius", StringComparison.OrdinalIgnoreCase) ||
-               id.StartsWith(@"ROOT\", StringComparison.OrdinalIgnoreCase) ||
-               id.StartsWith(@"SWD\VIGEM", StringComparison.OrdinalIgnoreCase);
+        public XInputCapabilities Capabilities;
+        public ushort VendorId, ProductId, Version, Reserved;
+        public uint Reserved2;
     }
 
-    /// <summary>
-    /// Walks up the Windows PnP device tree (up to 6 hops) via cfgmgr32.dll to detect virtual
-    /// bus devices (e.g. ViGEmBus Xbox 360 virtual controllers whose grandparent is ROOT\SYSTEM\0001).
-    /// </summary>
-    public static bool IsVirtualBusDescendant(string? instancePath)
-    {
-        if (string.IsNullOrWhiteSpace(instancePath))
-            return false;
+    [DllImport("xinput1_4.dll", EntryPoint = "#108", ExactSpelling = true)]
+    private static extern int XInputGetCapabilitiesEx(int version, int index, uint flags, out ExtendedCapabilities caps);
 
-        if (IsVirtualAncestorId(instancePath))
-            return true;
+    public static bool IsVirtualAncestorId(string? instanceId) =>
+        PnPGamepadScanner.IsVirtualAncestorId(instanceId);
 
-        try
-        {
-            if (CM_Locate_DevNodeW(out uint devInst, instancePath, 0) != 0)
-                return false;
-
-            char[] buf = new char[512];
-            for (int hop = 0; hop < 6; hop++)
-            {
-                if (CM_Get_Parent(out uint parent, devInst, 0) != 0 || parent == 0)
-                    break;
-
-                if (CM_Get_Device_IDW(parent, buf, buf.Length, 0) == 0)
-                {
-                    int nul = Array.IndexOf(buf, '\0');
-                    string parentId = nul >= 0 ? new string(buf, 0, nul) : new string(buf);
-                    if (IsVirtualAncestorId(parentId))
-                        return true;
-                }
-
-                devInst = parent;
-            }
-        }
-        catch
-        {
-            // Ignore cfgmgr32 lookup failures on exotic setups
-        }
-
-        return false;
-    }
+    public static bool IsVirtualBusDescendant(string? instancePath) =>
+        !string.IsNullOrWhiteSpace(instancePath) && PnPGamepadScanner.IsVirtualViGEmNode(instancePath);
 
     public static List<DetectedPhysicalController> DetectPhysicalHidControllers()
     {
@@ -245,31 +203,13 @@ public static class ControllerDetector
         int currentP1Slot,
         int currentP2Slot)
     {
-        var physical = connectedXInputSlots
-            .Where(s => s is >= 0 and <= 3 && s != virtualSlot)
-            .Distinct()
-            .OrderBy(s => s)
-            .ToList();
-
-        if (physical.Count == 0)
+        var players = new[]
         {
-            // Keep current slots unless one points directly at the virtual slot
-            int fallback1 = currentP1Slot != virtualSlot ? currentP1Slot : 0;
-            int fallback2 = currentP2Slot != virtualSlot && currentP2Slot != fallback1 ? currentP2Slot : (fallback1 == 0 ? 1 : 0);
-            return (fallback1, fallback2);
-        }
-
-        bool p1Valid = physical.Contains(currentP1Slot);
-        int pickedP1 = p1Valid ? currentP1Slot : physical[0];
-
-        bool p2Valid = physical.Contains(currentP2Slot) && currentP2Slot != pickedP1;
-        int pickedP2 = p2Valid
-            ? currentP2Slot
-            : (physical.FirstOrDefault(s => s != pickedP1, -1) is int other && other >= 0
-                ? other
-                : Enumerable.Range(0, 4).First(s => s != pickedP1 && s != virtualSlot));
-
-        return (pickedP1, pickedP2);
+            new PlayerSlotConfig { Enabled = true, PlayerNumber = 1, XInputSlot = currentP1Slot },
+            new PlayerSlotConfig { Enabled = true, PlayerNumber = 2, XInputSlot = currentP2Slot }
+        };
+        PhysicalSlots.Assign(players, PhysicalSlots.Candidates(connectedXInputSlots, virtualSlot.HasValue, virtualSlot));
+        return (players[0].XInputSlot, players[1].XInputSlot);
     }
 
     public static List<int> GetConnectedXInputSlots()
@@ -321,19 +261,31 @@ public static class ControllerDetector
             _ => "控制器"
         };
 
-        var nonVirtual = physicalDevices.Where(d => !d.IsVirtualViGEm).ToList();
-        // Match by physical order among active non-virtual slots
-        var activeNonVirtualSlots = GetConnectedXInputSlots().Where(s => s != virtualUserIndex).ToList();
-        int rank = activeNonVirtualSlots.IndexOf(slotIndex);
-
-        if (rank >= 0 && rank < nonVirtual.Count)
+        DetectedPhysicalController? matched = null;
+        try
         {
-            var matched = nonVirtual[rank];
+            if (XInputGetCapabilitiesEx(1, slotIndex, 0, out var ex) == 0)
+                matched = MatchPhysicalDevice(physicalDevices, ex.VendorId, ex.ProductId);
+        }
+        catch (EntryPointNotFoundException) { }
+        catch (DllNotFoundException) { }
+
+        if (matched != null)
+        {
             string shortName = SimplifyProductName(matched.DisplayName, matched.Brand);
             return new ControllerSlotSummary(slotIndex, true, false, subType, matched.Brand, shortName);
         }
 
         return new ControllerSlotSummary(slotIndex, true, false, subType, ControllerBrandKind.GenericXInput, $"XInput {subType}");
+    }
+
+    public static DetectedPhysicalController? MatchPhysicalDevice(
+        IEnumerable<DetectedPhysicalController> devices, ushort vid, ushort pid)
+    {
+        if (vid == 0 || pid == 0) return null;
+        var matches = devices.Where(d => !d.IsVirtualViGEm && d.VendorId == vid && d.ProductId == pid)
+            .Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     public static ControllerBrandKind ClassifyController(ushort vendorId, ushort productId, string? deviceName)

@@ -45,14 +45,14 @@ public sealed class MergerRunner : IDisposable
     private Thread? _workerThread;
     private volatile bool _stopRequested;
     private volatile bool _mergingPaused;
-    private volatile bool _isReconnectingVirtual;
+    private int[] _physicalSlots = [];
 
     private RumbleState _latestGameRumble = RumbleState.Zero;
     private readonly RumbleState[] _lastSentRumble = new RumbleState[4];
     private readonly long[] _lastRumbleWriteMs = new long[4];
     private readonly int[] _zeroConfirmRemaining = new int[4];
-    private readonly ControllerBatteryInfo[] _cachedBatteries = new ControllerBatteryInfo[4];
-    private readonly ControllerSlotSummary?[] _cachedSlotSummaries = new ControllerSlotSummary?[4];
+    private sealed record HardwareInfo(ControllerBatteryInfo[] Batteries, ControllerSlotSummary?[] Summaries);
+    private volatile HardwareInfo _hardware = new(new ControllerBatteryInfo[4], new ControllerSlotSummary?[4]);
 
     private readonly ConcurrentQueue<TimelinePulseItem> _timelineQueue = new();
     private readonly List<TimelinePulseItem> _timelineHistory = [];
@@ -93,7 +93,6 @@ public sealed class MergerRunner : IDisposable
         _stopRequested = false;
         _keystrokeTracker.Reset();
         AutoAssignPhysicalSlots();
-        RefreshHardwareMetadata();
 
         _workerThread = new Thread(PollingLoop)
         {
@@ -107,7 +106,7 @@ public sealed class MergerRunner : IDisposable
     public void Stop()
     {
         _stopRequested = true;
-        _workerThread?.Join(500);
+        _workerThread?.Join();
         _workerThread = null;
         StopAllPhysicalRumble();
         _sink.Submit(GamepadState.Neutral);
@@ -118,6 +117,7 @@ public sealed class MergerRunner : IDisposable
         lock (_lock)
         {
             _config = config;
+            PhysicalSlots.Assign(_config.Players, _physicalSlots);
             _coordinator.UpdateConfig(config);
         }
     }
@@ -190,64 +190,22 @@ public sealed class MergerRunner : IDisposable
             1000));
     }
 
-    public void ReconnectVirtualController()
+    public void CyclePhysicalSlot(int playerNumber)
     {
-        _isReconnectingVirtual = true;
-        try
+        lock (_lock)
         {
-            StopAllPhysicalRumble();
-            lock (_lock) { _latestGameRumble = RumbleState.Zero; }
-            _sink.Reconnect();
-            AutoAssignPhysicalSlots();
-            RefreshHardwareMetadata();
+            PhysicalSlots.Cycle(_config.Players, playerNumber, _physicalSlots);
         }
-        finally
-        {
-            _isReconnectingVirtual = false;
-        }
-    }
-
-    public void ReconcilePhysicalSlotsAfterDeviceChange()
-    {
-        AutoAssignPhysicalSlots();
-        RefreshHardwareMetadata();
     }
 
     public void AutoAssignPhysicalSlots()
     {
-        int? virt = _sink.VirtualUserIndex;
-        var connected = new List<int>(4);
-        for (int s = 0; s < 4; s++)
-        {
-            if (s != virt && _reader.TryGetState(s, out _))
-                connected.Add(s);
-        }
-
+        var connected = Enumerable.Range(0, 4).Where(s => _reader.TryGetState(s, out _));
+        var slots = PhysicalSlots.Candidates(connected, _sink.IsConnected, _sink.VirtualUserIndex);
         lock (_lock)
         {
-            var used = new HashSet<int>();
-            var ordered = _config.Players.OrderBy(p => p.PlayerNumber).ToList();
-
-            foreach (var p in ordered)
-            {
-                if (p.XInputSlot == virt || !connected.Contains(p.XInputSlot) || !used.Add(p.XInputSlot))
-                {
-                    p.XInputSlot = -1;
-                }
-            }
-
-            foreach (var p in ordered)
-            {
-                if (p.XInputSlot >= 0)
-                    continue;
-
-                int freeConn = connected.FirstOrDefault(s => !used.Contains(s), -1);
-                if (freeConn >= 0)
-                {
-                    p.XInputSlot = freeConn;
-                    used.Add(freeConn);
-                }
-            }
+            _physicalSlots = slots;
+            PhysicalSlots.Assign(_config.Players, slots);
         }
     }
 
@@ -257,19 +215,17 @@ public sealed class MergerRunner : IDisposable
                ?? $"{playerNumber}P";
     }
 
-    private void RefreshHardwareMetadata()
+    // Called by the serialized background hardware refresh, never by the input thread.
+    public void RefreshHardwareMetadata(IReadOnlyList<DetectedPhysicalController> devices)
     {
-        try
+        var batteries = new ControllerBatteryInfo[4];
+        var summaries = new ControllerSlotSummary?[4];
+        for (int slot = 0; slot < 4; slot++)
         {
-            int? virt = _sink.VirtualUserIndex;
-            var hidList = ControllerDetector.DetectPhysicalHidControllers();
-            for (int slot = 0; slot < 4; slot++)
-            {
-                _cachedBatteries[slot] = _reader.GetBatteryInfo(slot);
-                _cachedSlotSummaries[slot] = ControllerDetector.InspectXInputSlot(slot, virt, hidList);
-            }
+            batteries[slot] = _reader.GetBatteryInfo(slot);
+            summaries[slot] = ControllerDetector.InspectXInputSlot(slot, _sink.VirtualUserIndex, devices);
         }
-        catch { }
+        _hardware = new HardwareInfo(batteries, summaries);
     }
 
     private void PollingLoop()
@@ -277,7 +233,6 @@ public sealed class MergerRunner : IDisposable
         const double targetPeriodMs = 4.0; // 250Hz
         var sw = Stopwatch.StartNew();
         long prevTick = sw.ElapsedTicks;
-        long lastHardwareScanMs = 0;
         long rateWindowStartMs = 0;
         int cyclesInWindow = 0;
         int measuredHz = 250;
@@ -289,13 +244,6 @@ public sealed class MergerRunner : IDisposable
 
         while (!_stopRequested)
         {
-            if (_isReconnectingVirtual)
-            {
-                Thread.Sleep(5);
-                prevTick = sw.ElapsedTicks;
-                continue;
-            }
-
             long cycleStartTicks = sw.ElapsedTicks;
             double nowMs = cycleStartTicks * 1000.0 / Stopwatch.Frequency;
             int elapsedMs = (int)Math.Clamp((cycleStartTicks - prevTick) * 1000.0 / Stopwatch.Frequency, 1, 50);
@@ -303,19 +251,16 @@ public sealed class MergerRunner : IDisposable
 
             PollGlobalHotkeys();
 
-            if (nowMs - lastHardwareScanMs >= 2000)
-            {
-                lastHardwareScanMs = (long)nowMs;
-                AutoAssignPhysicalSlots();
-                RefreshHardwareMetadata();
-            }
-
             List<PlayerSlotConfig> players;
             MergerConfig cfgCopy;
             lock (_lock)
             {
                 cfgCopy = _config;
-                players = _config.Players.ToList();
+                players = _config.Players.Select(p => new PlayerSlotConfig
+                {
+                    PlayerNumber = p.PlayerNumber, Nickname = p.Nickname,
+                    Enabled = p.Enabled, XInputSlot = p.XInputSlot
+                }).ToList();
             }
 
             int? virtSlot = _sink.VirtualUserIndex;
@@ -325,7 +270,7 @@ public sealed class MergerRunner : IDisposable
 
             foreach (var p in players)
             {
-                if (p.XInputSlot < 0 || p.XInputSlot == virtSlot)
+                if (p.XInputSlot < 0 || p.XInputSlot == virtSlot || (_sink.IsConnected && virtSlot is null))
                 {
                     connectedByPlayer[p.PlayerNumber] = false;
                     rawByPlayer[p.PlayerNumber] = GamepadState.Neutral;
@@ -381,7 +326,7 @@ public sealed class MergerRunner : IDisposable
                 foreach (var p in players)
                 {
                     if (!p.Enabled || !connectedByPlayer[p.PlayerNumber]) continue;
-                    var summary = p.XInputSlot is >= 0 and <= 3 ? _cachedSlotSummaries[p.XInputSlot] : null;
+                    var summary = p.XInputSlot is >= 0 and <= 3 ? _hardware.Summaries[p.XInputSlot] : null;
                     var style = ControllerDetector.ResolveLabelStyle(ControllerLabelStyle.Auto, summary?.InferredBrand ?? ControllerBrandKind.Unknown);
 
                     var events = _keystrokeTracker.Sample(p.PlayerNumber, rawByPlayer[p.PlayerNumber], style, (long)nowMs, p.EffectiveName);
@@ -509,6 +454,7 @@ public sealed class MergerRunner : IDisposable
 
         _timelineHistory.RemoveAll(t => (nowMs - t.TimestampMs) > 6000);
 
+        var hardware = _hardware;
         var playerCards = new List<PlayerTelemetry>(4);
         string activeName = $"{activePlayer}P";
 
@@ -520,8 +466,8 @@ public sealed class MergerRunner : IDisposable
 
             int slot = p.XInputSlot;
             bool conn = connectedByPlayer.GetValueOrDefault(p.PlayerNumber);
-            var sum = (slot is >= 0 and <= 3) ? _cachedSlotSummaries[slot] : null;
-            var bat = (slot is >= 0 and <= 3) ? _cachedBatteries[slot] : new ControllerBatteryInfo(ControllerBatteryKind.Disconnected, null, "--");
+            var sum = (slot is >= 0 and <= 3) ? hardware.Summaries[slot] : null;
+            var bat = (slot is >= 0 and <= 3) ? hardware.Batteries[slot] : new ControllerBatteryInfo(ControllerBatteryKind.Disconnected, null, "--");
             var raw = rawByPlayer.GetValueOrDefault(p.PlayerNumber);
             var calibrated = InputMerger.Calibrate(raw, cfg.StickDeadzonePercent, cfg.TriggerThresholdPercent);
             var brand = sum?.InferredBrand ?? ControllerBrandKind.Unknown;
@@ -592,6 +538,7 @@ public sealed class MergerRunner : IDisposable
     private void StopAllPhysicalRumble()
     {
         int? virt = _sink.VirtualUserIndex;
+        if (_sink.IsConnected && virt is null) return;
         for (int i = 0; i < 4; i++)
         {
             if (i == virt) continue;

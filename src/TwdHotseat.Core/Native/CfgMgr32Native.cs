@@ -132,16 +132,21 @@ public static class CfgMgr32Native
         string? filter = classGuid.HasValue ? $"{{{classGuid.Value:D}}}" : null;
         uint flags = CM_GETIDLIST_FILTER_PRESENT | (classGuid.HasValue ? CM_GETIDLIST_FILTER_CLASS : CM_GETIDLIST_FILTER_NONE);
 
-        uint cr = CM_Get_Device_ID_List_SizeW(out uint len, filter, flags);
-        if (cr != CR_SUCCESS || len <= 1)
-            return [];
+        // A hotplug can grow the list between the size query and the actual read.
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            uint cr = CM_Get_Device_ID_List_SizeW(out uint len, filter, flags);
+            if (cr != CR_SUCCESS)
+                throw new InvalidOperationException($"读取设备列表大小失败: {FormatConfigRet(cr)}");
+            if (len <= 1) return [];
 
-        var buffer = new char[len];
-        cr = CM_Get_Device_ID_ListW(filter, buffer, len, flags);
-        if (cr != CR_SUCCESS)
-            return [];
-
-        return SplitMultiSz(buffer);
+            var buffer = new char[len];
+            cr = CM_Get_Device_ID_ListW(filter, buffer, len, flags);
+            if (cr == CR_SUCCESS) return SplitMultiSz(buffer);
+            if (cr != CR_BUFFER_SMALL)
+                throw new InvalidOperationException($"读取设备列表失败: {FormatConfigRet(cr)}");
+        }
+        throw new InvalidOperationException("设备列表正在变化，请稍后重试。");
     }
 
     public static string? GetDeviceId(uint devInst)
@@ -218,7 +223,7 @@ public static class CfgMgr32Native
     {
         CR_SUCCESS => "CR_SUCCESS (0x00)",
         CR_NO_SUCH_DEVNODE => "CR_NO_SUCH_DEVNODE (0x0D)",
-        CR_NEED_RESTART => "CR_NEED_RESTART (0x1A - 需要重启系统生效)",
+        CR_NEED_RESTART => "CR_NEED_RESTART (0x22 - 需要重启系统生效)",
         CR_NOT_DISABLEABLE => "CR_NOT_DISABLEABLE (0x28 - 设备不支持禁用)",
         CR_ACCESS_DENIED => "CR_ACCESS_DENIED (0x33 - 需要管理员权限)",
         _ => $"CONFIGRET(0x{cr:X2})"

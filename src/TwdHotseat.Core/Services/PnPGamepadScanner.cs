@@ -21,7 +21,8 @@ public static class PnPGamepadScanner
             return false;
 
         return instanceId.Contains(@"ROOT\SYSTEM\", StringComparison.OrdinalIgnoreCase) ||
-               instanceId.Contains("VIGEM", StringComparison.OrdinalIgnoreCase);
+               instanceId.Contains("VIGEM", StringComparison.OrdinalIgnoreCase) ||
+               instanceId.Contains("Nefarius", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool IsVirtualBusAncestorChain(IEnumerable<string> ancestorInstanceIds)
@@ -92,7 +93,8 @@ public static class PnPGamepadScanner
         return false;
     }
 
-    public static PhysicalGamepadDeviceSet ScanPhysicalGamepads()
+    public static PhysicalGamepadDeviceSet ScanPhysicalGamepads(
+        IReadOnlyList<DetectedPhysicalController>? devices = null)
     {
         var hideSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var restartRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -100,11 +102,12 @@ public static class PnPGamepadScanner
 
         // 1. Authoritative active HID Gamepad (0x05) / Joystick (0x04) instances from RawInput
         var rawGameControllerIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var raw in ControllerDetector.DetectPhysicalHidControllers())
+        var virtualIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in devices ?? ControllerDetector.DetectPhysicalHidControllers())
         {
             string? inst = HidHideService.ConvertRawInputPathToInstancePath(raw.DevicePath);
             if (!string.IsNullOrWhiteSpace(inst))
-                rawGameControllerIds.Add(inst);
+                (raw.IsVirtualViGEm ? virtualIds : rawGameControllerIds).Add(inst);
         }
 
         // Collect all present HIDClass nodes and index by ContainerId + game controller eligibility
@@ -117,7 +120,7 @@ public static class PnPGamepadScanner
             if (!hidId.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (IsVirtualViGEmNode(hidId))
+            if (virtualIds.Contains(hidId) || IsVirtualViGEmNode(hidId))
                 continue;
 
             if (!IsHidGameControllerNode(hidId, rawGameControllerIds))
@@ -167,7 +170,7 @@ public static class PnPGamepadScanner
                 if (string.IsNullOrWhiteSpace(childId) || !childId.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                if (gameHidSet.Contains(childId) || IsHidGameControllerNode(childId, rawGameControllerIds))
+                if (gameHidSet.Contains(childId))
                 {
                     hideSet.Add(childId);
                     xnaCoveredHidIds.Add(childId);
@@ -194,28 +197,14 @@ public static class PnPGamepadScanner
 
             hideSet.Add(hidId);
 
-            string restartTarget = hidId;
-            if (CfgMgr32Native.CM_Locate_DevNodeW(out uint hidInst, hidId, CfgMgr32Native.CM_LOCATE_DEVNODE_NORMAL) == CfgMgr32Native.CR_SUCCESS)
+            // Do not cycle standalone HID nodes or their USB parents. On Xbox One this
+            // can tear down xinputhid until a physical replug. Only XnaComposite restarts.
+            if (CfgMgr32Native.CM_Locate_DevNodeW(out uint hidInst, hidId, 0) == CfgMgr32Native.CR_SUCCESS)
             {
-                if (CfgMgr32Native.CM_Get_Parent(out uint parentInst, hidInst, 0) == CfgMgr32Native.CR_SUCCESS && parentInst != 0)
-                {
-                    string? parentId = CfgMgr32Native.GetDeviceId(parentInst);
-                    Guid? parentClass = CfgMgr32Native.GetGuidProperty(parentInst, CfgMgr32Native.DEVPKEY_Device_ClassGuid);
-                    if (!string.IsNullOrWhiteSpace(parentId) &&
-                        !IsVirtualAncestorId(parentId) &&
-                        parentClass == CfgMgr32Native.HidClassGuid &&
-                        parentId.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase))
-                    {
-                        restartTarget = parentId;
-                    }
-                }
-
                 string? desc = CfgMgr32Native.GetStringProperty(hidInst, CfgMgr32Native.DEVPKEY_Device_FriendlyName)
                                ?? CfgMgr32Native.GetStringProperty(hidInst, CfgMgr32Native.DEVPKEY_Device_DeviceDesc);
                 descriptions.Add($"{(string.IsNullOrWhiteSpace(desc) ? "HID Gamepad" : desc)} ({hidId})");
             }
-
-            restartRoots.Add(restartTarget);
         }
 
         return new PhysicalGamepadDeviceSet(

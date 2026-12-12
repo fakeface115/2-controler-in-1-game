@@ -19,7 +19,8 @@ public sealed record CloakWatchdogState(
     int ParentPid,
     bool CleanExit,
     List<string> HiddenInstanceIds,
-    List<string> RestartNodeIds);
+    List<string> RestartNodeIds,
+    bool TurnOffCloak = false);
 
 /// <summary>
 /// Manages zero-manual-intervention physical gamepad hiding via Nefarius.Drivers.HidHide,
@@ -71,141 +72,79 @@ public sealed class GamepadCloakService : IAsyncDisposable
         }
     }
 
-    public bool RemoveSteamFromWhitelist()
-    {
-        try
-        {
-            if (!IsDriverReady) return false;
-            var steamPaths = _hidHide.ApplicationPaths
-                .Where(p => Path.GetFileName(p).Equals("steam.exe", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            foreach (string sp in steamPaths)
-            {
-                _hidHide.RemoveApplicationPath(sp);
-            }
-            return steamPaths.Count > 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     public async Task<CloakOperationResult> EnableCloakAsync(
+        PhysicalGamepadDeviceSet scanned,
         Func<Task>? reconnectVirtualWhileDisabledAsync = null,
         CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
         var logs = new List<string>();
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (!IsDriverReady)
-            {
-                return new CloakOperationResult(false, false, false, false, 0,
-                    "HidHide 驱动未安装或未正常运行。", logs);
-            }
-
-            var scanned = PnPGamepadScanner.ScanPhysicalGamepads();
-            if (scanned.InstanceIdsToHide.Count == 0)
-            {
-                return new CloakOperationResult(false, _hidHide.IsActive, false, HasSteamInWhitelist(), 0,
-                    "未检测到物理手柄（已自动排除 ViGEm 虚拟手柄）。", logs);
-            }
-
-            foreach (string d in scanned.DetectedDescriptions)
-                logs.Add($"发现物理设备: {d}");
-
-            // 1. Ensure normal whitelist mode (not inverse)
+                throw new InvalidOperationException("HidHide 驱动未正常运行。");
             if (_hidHide.IsAppListInverted)
-            {
-                _hidHide.IsAppListInverted = false;
-                logs.Add("已关闭 HidHide 反向模式 (IsAppListInverted = false)");
-            }
+                throw new InvalidOperationException("HidHide 正在使用反向模式，请先切换为白名单模式。");
 
-            // 2. Register current executable(s) in HidHide whitelist
-            string appPath = ResolveAppPath();
-            if (!string.IsNullOrWhiteSpace(appPath))
+            // Preserve rules owned by other software, including currently disconnected devices.
+            var missing = MissingRules(scanned.InstanceIdsToHide, _hidHide.BlockedInstanceIds);
+            var restart = scanned.TopRestartNodeIds.Where(missing.Contains).ToArray();
+            if (scanned.InstanceIdsToHide.Count > 0)
             {
-                _hidHide.AddApplicationPath(appPath, throwIfInvalid: false);
-                logs.Add($"已加入白名单: {appPath}");
-            }
-            if (!string.IsNullOrWhiteSpace(Environment.ProcessPath) &&
-                !Environment.ProcessPath.Equals(appPath, StringComparison.OrdinalIgnoreCase))
-            {
-                _hidHide.AddApplicationPath(Environment.ProcessPath, throwIfInvalid: false);
-                logs.Add($"已加入进程路径白名单: {Environment.ProcessPath}");
-            }
+                RegisterApplication(ResolveAppPath());
+                if (Environment.ProcessPath is string processPath)
+                    RegisterApplication(processPath);
 
-            // 3. Warn if steam.exe is in whitelist (would bypass hiding)
-            bool steamWarning = HasSteamInWhitelist();
-            if (steamWarning)
-            {
-                logs.Add("警告: 检测到 steam.exe 在 HidHide 白名单中，可能导致 Steam 穿透隐藏读取物理手柄！");
-            }
+                _addedInstanceIds.UnionWith(missing);
+                _managedRestartNodes.UnionWith(restart);
+                _weEnabledCloak |= !_hidHide.IsActive;
 
-            // 4. Clean any stale/virtual blocked entries and add current physical USB + HID IDs
-            foreach (string existing in _hidHide.BlockedInstanceIds.ToList())
-            {
-                if (PnPGamepadScanner.IsVirtualViGEmNode(existing) ||
-                    !scanned.InstanceIdsToHide.Contains(existing, StringComparer.OrdinalIgnoreCase))
+                // Persist the rollback plan before changing any device rules.
+                WriteWatchdogState(cleanExit: false);
+                EnsureWatchdogRunning();
+                foreach (var id in missing)
                 {
-                    _hidHide.RemoveBlockedInstanceId(existing);
-                    logs.Add($"清理旧/虚拟规则: {existing}");
+                    _hidHide.AddBlockedInstanceId(id);
+                    logs.Add($"已隐藏实例: {id}");
                 }
+                if (!_hidHide.IsActive) _hidHide.IsActive = true;
             }
 
-            _addedInstanceIds.Clear();
-            _managedRestartNodes.Clear();
+            bool needsRestart = restart.Length > 0 && await RestartDeviceStacksAsync(
+                restart, reconnectVirtualWhileDisabledAsync, logs, ct).ConfigureAwait(false);
 
-            foreach (string id in scanned.InstanceIdsToHide)
-            {
-                _hidHide.AddBlockedInstanceId(id);
-                _addedInstanceIds.Add(id);
-                logs.Add($"已隐藏实例: {id}");
-            }
-
-            foreach (string root in scanned.TopRestartNodeIds)
-                _managedRestartNodes.Add(root);
-
-            // 5. Activate global hiding
-            _hidHide.IsActive = true;
-            _weEnabledCloak = true;
-            logs.Add("已开启 HidHide 全局隐藏 (IsActive = true)");
-
-            // Write Watchdog state and launch companion --watchdog before restarting device stacks
-            WriteWatchdogState(cleanExit: false);
-            EnsureWatchdogRunning();
-
-            // 6. Silently rebuild physical device stacks (Disable -> 250ms -> Reconnect ViGEm -> Enable)
-            bool needsRestart = await RestartDeviceStacksAsync(
-                _managedRestartNodes,
-                reconnectVirtualWhileDisabledAsync,
-                logs,
-                ct);
-
-            string summary = needsRestart
-                ? $"已隐藏 {scanned.InstanceIdsToHide.Count} 个设备节点，但系统返回 CR_NEED_RESTART（建议重启生效）。"
-                : $"已静默隐藏 {scanned.InstanceIdsToHide.Count} 个物理节点并重建设备栈。";
-
-            return new CloakOperationResult(
-                Success: true,
-                IsCloakActive: _hidHide.IsActive,
-                NeedsRestart: needsRestart,
-                SteamInWhitelistWarning: steamWarning,
-                HiddenCount: scanned.InstanceIdsToHide.Count,
-                SummaryMessage: summary,
-                Logs: logs);
+            int count = scanned.InstanceIdsToHide.Count;
+            string summary = count == 0 ? "等待物理手柄接入。"
+                : needsRestart ? "已设置隐藏规则，部分设备需要重新连接或重启系统后生效。"
+                : $"已设置 {count} 个物理设备节点的隐藏规则。";
+            return new(true, IsCloakActive, needsRestart, HasSteamInWhitelist(), count, summary, logs);
         }
         catch (Exception ex)
         {
-            logs.Add($"开启隐藏异常: {ex.Message}");
-            return new CloakOperationResult(false, IsCloakActive, false, HasSteamInWhitelist(), 0,
-                $"开启防抢保护失败: {ex.Message}", logs);
+            logs.Add(ex.Message);
+            try
+            {
+                await RestoreInternalAsync(logs, CancellationToken.None).ConfigureAwait(false);
+                MarkWatchdogCleanExit();
+            }
+            catch (Exception rollback) { logs.Add($"恢复失败: {rollback.Message}"); }
+            return new(false, IsCloakActive, false, false, 0, $"开启防抢保护失败: {ex.Message}", logs);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    public static HashSet<string> MissingRules(IEnumerable<string> scanned, IEnumerable<string> blocked) =>
+        scanned.Except(blocked, StringComparer.OrdinalIgnoreCase).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private void RegisterApplication(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || _hidHide.ApplicationPaths.Contains(path, StringComparer.OrdinalIgnoreCase))
+            return;
+        _hidHide.AddApplicationPath(path);
     }
 
     public async Task<CloakOperationResult> DisableCloakAsync(CancellationToken ct = default)
@@ -258,133 +197,115 @@ public sealed class GamepadCloakService : IAsyncDisposable
         finally
         {
             _gate.Release();
+            _watchdogProcess?.Dispose();
             _gate.Dispose();
         }
     }
 
     private async Task<bool> RestoreInternalAsync(List<string> logs, CancellationToken ct)
     {
-        var restartNodes = _managedRestartNodes.ToList();
-        var toRemove = _addedInstanceIds.ToList();
+        if (_addedInstanceIds.Count == 0 && !_weEnabledCloak && _managedRestartNodes.Count == 0)
+            return false;
 
-        if (IsDriverReady)
-        {
-            foreach (string id in toRemove)
-            {
-                try
-                {
-                    _hidHide.RemoveBlockedInstanceId(id);
-                    logs.Add($"已移除隐藏规则: {id}");
-                }
-                catch { }
-            }
-
-            if (_weEnabledCloak)
-            {
-                try
-                {
-                    _hidHide.IsActive = false;
-                    logs.Add("已关闭 HidHide 全局隐藏 (IsActive = false)");
-                }
-                catch { }
-            }
-        }
-
+        RestoreRules(_hidHide, _addedInstanceIds, _weEnabledCloak);
+        bool needsRestart = await RestartDeviceStacksAsync(_managedRestartNodes, null, logs, ct).ConfigureAwait(false);
         _addedInstanceIds.Clear();
         _managedRestartNodes.Clear();
         _weEnabledCloak = false;
-
-        if (restartNodes.Count == 0)
-            return false;
-
-        return await RestartDeviceStacksAsync(restartNodes, null, logs, ct);
+        return needsRestart;
     }
 
-    /// <summary>
-    /// Static synchronous-capable restore entry used by CloakWatchdog after abnormal main-process termination.
-    /// </summary>
+    private static void RestoreRules(HidHideControlService service, IEnumerable<string> owned, bool turnOff)
+    {
+        if (!service.IsInstalled || !service.IsOperational)
+            throw new InvalidOperationException("HidHide 驱动不可用，未完成恢复。");
+
+        var existing = service.BlockedInstanceIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in owned.Where(existing.Contains))
+            service.RemoveBlockedInstanceId(id);
+        if (turnOff) service.IsActive = false;
+    }
+
     public static void RestoreAndCleanupForWatchdog(CloakWatchdogState state)
     {
-        try
-        {
-            var svc = new HidHideControlService();
-            if (svc.IsInstalled && svc.IsOperational)
-            {
-                foreach (string id in state.HiddenInstanceIds)
-                {
-                    try { svc.RemoveBlockedInstanceId(id); } catch { }
-                }
-                try { svc.IsActive = false; } catch { }
-            }
-        }
-        catch { }
-
-        if (state.RestartNodeIds.Count > 0)
-        {
-            RestartDeviceStacksAsync(state.RestartNodeIds, null, [], CancellationToken.None).GetAwaiter().GetResult();
-        }
+        RestoreRules(new HidHideControlService(), state.HiddenInstanceIds, state.TurnOffCloak);
+        RestartDeviceStacksAsync(state.RestartNodeIds, null, [], CancellationToken.None).GetAwaiter().GetResult();
     }
 
-    public static async Task<bool> RestartDeviceStacksAsync(
+    public static Task<bool> RestartDeviceStacksAsync(
         IReadOnlyCollection<string> topNodeIds,
         Func<Task>? whileDisabledAsync,
         List<string> logs,
         CancellationToken ct)
     {
-        bool needsRestart = false;
-        var disabledDevInsts = new List<(string Id, uint DevInst)>();
+        if (topNodeIds.Count == 0) return Task.FromResult(false);
 
+        // Recheck class and ancestry even for IDs recovered from a previous watchdog file.
+        var nodes = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         foreach (string id in topNodeIds)
         {
-            if (CfgMgr32Native.CM_Locate_DevNodeW(out uint devInst, id, CfgMgr32Native.CM_LOCATE_DEVNODE_NORMAL) != CfgMgr32Native.CR_SUCCESS)
+            if (CfgMgr32Native.CM_Locate_DevNodeW(out uint node, id, 0) == CfgMgr32Native.CR_SUCCESS &&
+                CfgMgr32Native.GetGuidProperty(node, CfgMgr32Native.DEVPKEY_Device_ClassGuid) == CfgMgr32Native.XnaCompositeClassGuid &&
+                !PnPGamepadScanner.IsVirtualViGEmNode(id))
+                nodes[id] = node;
+        }
+
+        return CycleNodesAsync(nodes.Keys,
+            id => CfgMgr32Native.CM_Disable_DevNode(nodes[id], CfgMgr32Native.CM_DISABLE_UI_NOT_OK),
+            id => CfgMgr32Native.CM_Enable_DevNode(nodes[id], 0),
+            whileDisabledAsync, logs, ct);
+    }
+
+    internal static async Task<bool> CycleNodesAsync(
+        IEnumerable<string> nodes, Func<string, uint> disable, Func<string, uint> enable,
+        Func<Task>? whileDisabledAsync, List<string> logs, CancellationToken ct)
+    {
+        var disabled = new List<string>();
+        bool needsRestart = false;
+        try
+        {
+            foreach (string id in nodes)
             {
-                logs.Add($"跳过不存在节点: {id}");
-                continue;
+                ct.ThrowIfCancellationRequested();
+                uint cr = disable(id);
+                if (cr == CfgMgr32Native.CR_SUCCESS) disabled.Add(id);
+                else needsRestart = true;
+                logs.Add($"禁用 {id}: {CfgMgr32Native.FormatConfigRet(cr)}");
             }
-
-            uint cr = CfgMgr32Native.CM_Disable_DevNode(devInst, CfgMgr32Native.CM_DISABLE_POLITE | CfgMgr32Native.CM_DISABLE_UI_NOT_OK);
-            logs.Add($"CM_Disable_DevNode({id}) -> {CfgMgr32Native.FormatConfigRet(cr)}");
-            if (cr == CfgMgr32Native.CR_NEED_RESTART)
-                needsRestart = true;
-
-            disabledDevInsts.Add((id, devInst));
+            if (disabled.Count > 0)
+            {
+                await Task.Delay(250, ct).ConfigureAwait(false);
+                if (whileDisabledAsync != null) await whileDisabledAsync().ConfigureAwait(false);
+            }
         }
-
-        if (disabledDevInsts.Count > 0)
+        finally
         {
-            await Task.Delay(250, ct);
+            var failures = new List<Exception>();
+            foreach (string id in disabled)
+            {
+                try
+                {
+                    uint cr = enable(id);
+                    logs.Add($"恢复 {id}: {CfgMgr32Native.FormatConfigRet(cr)}");
+                    if (cr == CfgMgr32Native.CR_NEED_RESTART) needsRestart = true;
+                    else if (cr != CfgMgr32Native.CR_SUCCESS)
+                        failures.Add(new InvalidOperationException($"恢复 {id} 失败: {CfgMgr32Native.FormatConfigRet(cr)}"));
+                }
+                catch (Exception ex) { failures.Add(ex); }
+            }
+            if (failures.Count > 0) throw new AggregateException(failures);
         }
-
-        if (whileDisabledAsync is not null)
-        {
-            await whileDisabledAsync();
-        }
-
-        foreach (var (id, devInst) in disabledDevInsts)
-        {
-            uint cr = CfgMgr32Native.CM_Enable_DevNode(devInst, 0);
-            logs.Add($"CM_Enable_DevNode({id}) -> {CfgMgr32Native.FormatConfigRet(cr)}");
-            if (cr == CfgMgr32Native.CR_NEED_RESTART)
-                needsRestart = true;
-        }
-
         return needsRestart;
     }
 
     private void WriteWatchdogState(bool cleanExit)
     {
-        try
-        {
-            string path = DefaultWatchdogStatePath;
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var state = new CloakWatchdogState(
-                ParentPid: Environment.ProcessId,
-                CleanExit: cleanExit,
-                HiddenInstanceIds: _addedInstanceIds.ToList(),
-                RestartNodeIds: _managedRestartNodes.ToList());
-            File.WriteAllText(path, JsonSerializer.Serialize(state));
-        }
-        catch { }
+        string path = DefaultWatchdogStatePath;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var state = new CloakWatchdogState(Environment.ProcessId, cleanExit,
+            _addedInstanceIds.ToList(), _managedRestartNodes.ToList(), _weEnabledCloak);
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(state));
+        File.Move(path + ".tmp", path, overwrite: true);
     }
 
     private static void MarkWatchdogCleanExit()
@@ -394,7 +315,7 @@ public sealed class GamepadCloakService : IAsyncDisposable
             string path = DefaultWatchdogStatePath;
             if (!File.Exists(path)) return;
             var cur = JsonSerializer.Deserialize<CloakWatchdogState>(File.ReadAllText(path));
-            if (cur is not null)
+            if (cur?.ParentPid == Environment.ProcessId)
             {
                 File.WriteAllText(path, JsonSerializer.Serialize(cur with { CleanExit = true }));
             }
@@ -404,25 +325,17 @@ public sealed class GamepadCloakService : IAsyncDisposable
 
     private void EnsureWatchdogRunning()
     {
-        try
+        if (_watchdogProcess is not null && !_watchdogProcess.HasExited)
+            return;
+
+        _watchdogProcess = Process.Start(new ProcessStartInfo
         {
-            if (_watchdogProcess is not null && !_watchdogProcess.HasExited)
-                return;
-
-            string exe = ResolveAppPath();
-            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
-                return;
-
-            _watchdogProcess = Process.Start(new ProcessStartInfo
-            {
-                FileName = exe,
-                Arguments = $"--watchdog {Environment.ProcessId} \"{DefaultWatchdogStatePath}\"",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden
-            });
-        }
-        catch { }
+            FileName = ResolveAppPath(),
+            Arguments = $"--watchdog {Environment.ProcessId} \"{DefaultWatchdogStatePath}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        }) ?? throw new InvalidOperationException("无法启动崩溃恢复进程。");
     }
 
     private static string ResolveAppPath()

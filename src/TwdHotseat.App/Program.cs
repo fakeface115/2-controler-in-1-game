@@ -12,6 +12,10 @@ public static class Program
             return CloakWatchdog.RunAsync(args).GetAwaiter().GetResult();
         }
 
+        // The watchdog must be able to run alongside its parent.
+        using var instance = new Mutex(false, @"Local\TwdHotseat.GamepadMerger", out bool created);
+        if (!created) return 0;
+
         var app = new App();
         app.InitializeComponent();
         return app.Run();

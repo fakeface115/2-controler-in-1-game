@@ -17,49 +17,19 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
     private IXbox360Controller? _controller;
     private GamepadState _lastSubmitted;
     private bool _hasSubmitted;
-    private int? _virtualUserIndex;
-    private long _lastFallbackProbeMs;
-    private HashSet<int> _slotsBeforeConnect = [];
-
+    private volatile int _virtualSlot = -1;
     public bool IsConnected { get; private set; }
-
-    public int? VirtualUserIndex
-    {
-        get
-        {
-            if (_virtualUserIndex.HasValue)
-                return _virtualUserIndex;
-
-            if (!IsConnected || _controller is null)
-                return null;
-
-            lock (_sync)
-            {
-                if (_virtualUserIndex.HasValue || !IsConnected || _controller is null)
-                    return _virtualUserIndex;
-
-                long now = Environment.TickCount64;
-                if (now - _lastFallbackProbeMs < 400)
-                    return null;
-                _lastFallbackProbeMs = now;
-
-                int? resolved = TryProbeVirtualSlotUnsafe();
-                if (resolved.HasValue)
-                {
-                    _virtualUserIndex = resolved;
-                    StatusText = $"虚拟 Xbox 360 手柄已连接 (占槽位 {resolved.Value})";
-                }
-                return _virtualUserIndex;
-            }
-        }
-    }
+    public int? VirtualUserIndex => _virtualSlot switch { < 0 => null, var slot => slot };
 
     public string StatusText { get; private set; } = string.Empty;
     public event Action<RumbleState>? RumbleReceived;
 
-    public ViGEmOutputSink()
+    public void Connect()
     {
-        ConnectInternal();
+        lock (_sync)
+        {
+            if (!IsConnected) ConnectInternal();
+        }
     }
 
     public void Reconnect()
@@ -72,58 +42,46 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
         }
     }
 
-    private const short ProbeSignatureLX = 1337;
-    private const short ProbeSignatureRY = -1337;
-
+    // Only probe during connection, before merging. Require a unique match that follows
+    // both transitions so a stationary physical stick cannot claim the virtual slot.
     private int? TryProbeVirtualSlotUnsafe()
     {
-        if (_controller is null)
-            return null;
-
-        // Deterministic ground-truth identification: pulse an unmistakable two-axis
-        // signature (LX=1337, RY=-1337) and read back XInputGetState(0..3) directly.
-        // We NEVER blindly trust _controller.UserIndex or newly-appeared slot diffs,
-        // because mixed XUSB/xinputhid controllers can disagree on LED vs XInput slot index.
+        if (_controller is null) return null;
+        var reader = new XInputControllerReader();
+        int? matched = null;
         try
         {
-            _controller.SetAxisValue(Xbox360Axis.LeftThumbX, ProbeSignatureLX);
-            _controller.SetAxisValue(Xbox360Axis.RightThumbY, ProbeSignatureRY);
-            _controller.SubmitReport();
-            Thread.Sleep(20);
-
-            var xReader = new XInputControllerReader();
-            int? matched = null;
-            for (int s = 0; s < 4; s++)
+            foreach (short value in new short[] { 17, -23 })
             {
-                if (xReader.TryGetState(s, out var st) &&
-                    st.LeftThumbX == ProbeSignatureLX &&
-                    st.RightThumbY == ProbeSignatureRY)
+                _controller.SetAxisValue(Xbox360Axis.LeftThumbX, value);
+                _controller.SetAxisValue(Xbox360Axis.RightThumbY, (short)-value);
+                _controller.SubmitReport();
+                Thread.Sleep(20);
+                int? found = null;
+                for (int s = 0; s < 4; s++)
                 {
-                    matched = s;
-                    break;
+                    if (!reader.TryGetState(s, out var st) ||
+                        st.LeftThumbX != value || st.RightThumbY != -value) continue;
+                    if (found.HasValue) return null;
+                    found = s;
                 }
+                if (!found.HasValue || (matched.HasValue && matched != found)) return null;
+                matched = found;
             }
-
-            short restoreLX = _hasSubmitted ? _lastSubmitted.LeftThumbX : (short)0;
-            short restoreRY = _hasSubmitted ? _lastSubmitted.RightThumbY : (short)0;
-            _controller.SetAxisValue(Xbox360Axis.LeftThumbX, restoreLX);
-            _controller.SetAxisValue(Xbox360Axis.RightThumbY, restoreRY);
-            _controller.SubmitReport();
-
-            if (matched.HasValue)
-                return matched.Value;
+            return matched;
         }
-        catch { }
-
-        return null;
+        finally
+        {
+            _controller.SetAxisValue(Xbox360Axis.LeftThumbX, 0);
+            _controller.SetAxisValue(Xbox360Axis.RightThumbY, 0);
+            _controller.SubmitReport();
+        }
     }
 
     private void ConnectInternal()
     {
         try
         {
-            _slotsBeforeConnect = ControllerDetector.GetConnectedXInputSlots().ToHashSet();
-
             _client = new ViGEmClient();
             _controller = _client.CreateXbox360Controller();
             _controller.AutoSubmitReport = false;
@@ -135,33 +93,26 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
             _controller.SubmitReport();
             Thread.Sleep(35);
 
-            // Wait up to 2000ms for Windows PnP to assign the XInput slot
-            // and verify it via deterministic dual-axis signature (LX=1337, RY=-1337)
-            // so the virtual Xbox 360 controller is NEVER mistaken for a physical controller.
-            int? detectedSlot = null;
-            for (int attempt = 0; attempt < 50; attempt++)
-            {
-                detectedSlot = TryProbeVirtualSlotUnsafe();
-                if (detectedSlot.HasValue)
-                    break;
-
-                Thread.Sleep(25);
-            }
-
-            _virtualUserIndex = detectedSlot;
             IsConnected = true;
-            StatusText = detectedSlot.HasValue
-                ? $"虚拟 Xbox 360 手柄已连接 (占槽位 {detectedSlot.Value})"
-                : "虚拟 Xbox 360 手柄已连接 (ViGEmBus)";
+            long deadline = Environment.TickCount64 + 2000;
+            do
+            {
+                if (TryProbeVirtualSlotUnsafe() is int slot)
+                {
+                    _virtualSlot = slot;
+                    StatusText = $"虚拟 Xbox 360 手柄已连接 (Slot {slot + 1})";
+                    return;
+                }
+                Thread.Sleep(40);
+            } while (Environment.TickCount64 < deadline);
+
+            // Keep the neutral target quarantined until a device change triggers a retry.
+            StatusText = "虚拟槽位未确认，已暂停合并";
         }
         catch (Exception ex)
         {
-            _controller = null;
-            _client?.Dispose();
-            _client = null;
-            _virtualUserIndex = null;
-            IsConnected = false;
-            StatusText = $"预览模式（未检测到 ViGEmBus 驱动: {ex.Message}）";
+            DisconnectInternal();
+            StatusText = $"预览模式（虚拟手柄连接失败: {ex.Message}）";
         }
     }
 
@@ -169,7 +120,7 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
     {
         lock (_sync)
         {
-            if (!IsConnected || _controller is null)
+            if (!IsConnected || _controller is null || _virtualSlot < 0)
                 return;
 
             if (_hasSubmitted && state == _lastSubmitted)
@@ -206,7 +157,7 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
 
     private void DisconnectInternal()
     {
-        int? prevSlot = _virtualUserIndex;
+        int? prevSlot = VirtualUserIndex;
         try
         {
             if (_controller is not null)
@@ -225,7 +176,7 @@ public sealed class ViGEmOutputSink : IVirtualGamepadSink
             _controller = null;
             _client = null;
             IsConnected = false;
-            _virtualUserIndex = null;
+            _virtualSlot = -1;
             _hasSubmitted = false;
         }
 

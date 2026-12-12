@@ -6,6 +6,7 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="TwdHotseat.Tests" />
     <PackageReference Include="Nefarius.Drivers.HidHide" Version="3.5.1" />
   </ItemGroup>
 </Project>
