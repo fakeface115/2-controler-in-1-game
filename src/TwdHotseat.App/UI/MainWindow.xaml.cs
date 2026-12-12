@@ -79,7 +79,7 @@ public partial class MainWindow : Window
 
         _settingsEnvelope = _configStore.Load();
         _config = MergerConfigStore.CloneConfig(MergerConfigStore.GetActiveProfile(_settingsEnvelope).Config);
-        Wpf.Ui.Appearance.ApplicationThemeManager.Apply(Wpf.Ui.Appearance.ApplicationTheme.Dark);
+        // Dark theme is already loaded in App.xaml; avoid ApplicationThemeManager.Apply here because it applies backdrop/background to OverlayWindow and breaks AllowsTransparency.
 
         _autoSaveTimer = new DispatcherTimer
         {
