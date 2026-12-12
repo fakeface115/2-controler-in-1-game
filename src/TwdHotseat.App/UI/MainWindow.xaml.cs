@@ -159,6 +159,7 @@ public partial class MainWindow : Window
             }
 
             _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
+            _overlay.ApplyAppearance(_config);
             _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
             _overlay.Show();
 
@@ -177,19 +178,25 @@ public partial class MainWindow : Window
             _hardwareTimer.Stop();
             _autoSaveTimer.Stop();
             _uiRenderTimer.Stop();
+            try { Hide(); } catch { }
+            try { _overlay.Close(); } catch { }
             await Task.Yield();
             try
             {
-                await Task.Run(async () => await _hardware.DisposeAsync());
+                await Task.WhenAny(
+                    Task.Run(async () => await _hardware.DisposeAsync().ConfigureAwait(false)),
+                    Task.Delay(2500));
             }
+            catch { }
             finally
             {
-                SaveActiveProfileNow();
-                _overlay.Close();
+                try { SaveActiveProfileNow(); } catch { }
                 _cleanupComplete = true;
                 Close();
             }
         };
+
+        Closed += (_, _) => Application.Current?.Shutdown();
     }
 
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
@@ -369,6 +376,20 @@ public partial class MainWindow : Window
         ChkOverlayEnabled.IsChecked = cfg.OverlayEnabled;
         ChkOverlayIdleBadge.IsChecked = cfg.OverlayAlwaysShowActiveBadge;
         ChkKeystrokeFeed.IsChecked = cfg.ShowKeystrokeFeed;
+        ChkOverlayModeTag.IsChecked = cfg.OverlayShowModeTag;
+        ChkOverlayHandoffBanner.IsChecked = cfg.OverlayShowHandoffBanner;
+
+        int scalePct = (int)Math.Round(cfg.OverlayScale * 100.0);
+        int opacityPct = (int)Math.Round(cfg.OverlayOpacity * 100.0);
+        int marginPx = (int)Math.Round(cfg.OverlayEdgeMargin);
+        SliderOverlayScale.Value = scalePct;
+        TxtOverlayScalePct.Text = $"{scalePct}%";
+        SliderOverlayOpacity.Value = opacityPct;
+        TxtOverlayOpacityPct.Text = $"{opacityPct}%";
+        SliderOverlayMargin.Value = marginPx;
+        TxtOverlayMarginPx.Text = $"{marginPx} px";
+        SliderOverlayBannerDuration.Value = cfg.OverlayBannerDurationMs;
+        TxtOverlayBannerSec.Text = $"{cfg.OverlayBannerDurationMs / 1000.0:0.0}s";
 
         SliderDeadzone.Value = cfg.StickDeadzonePercent;
         TxtDeadzonePct.Text = $"{cfg.StickDeadzonePercent}%";
@@ -744,6 +765,7 @@ public partial class MainWindow : Window
         _runner.UpdateConfig(_config);
 
         _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
+        _overlay.ApplyAppearance(_config);
         _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
         _overlay.UpdateSpectatorVotes([]);
         _overlay.UpdateHardcoreVote(null);
@@ -823,6 +845,7 @@ public partial class MainWindow : Window
         ApplyConfigToUi(_config);
         _runner.UpdateConfig(_config);
         _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
+        _overlay.ApplyAppearance(_config);
         _overlay.ApplyAnchorPosition(_config.OverlayAnchor, _config.OverlayCustomLeft, _config.OverlayCustomTop);
         _lastOverlayStatusKey = string.Empty;
     }
@@ -945,13 +968,24 @@ public partial class MainWindow : Window
         _config.HapticHandoff = ChkHapticHandoff.IsChecked == true;
         _config.OverlayAlwaysShowActiveBadge = ChkOverlayIdleBadge.IsChecked == true;
         _config.ShowKeystrokeFeed = ChkKeystrokeFeed.IsChecked == true;
+        _config.OverlayShowModeTag = ChkOverlayModeTag.IsChecked == true;
+        _config.OverlayShowHandoffBanner = ChkOverlayHandoffBanner.IsChecked == true;
+        _config.OverlayScale = Math.Round(SliderOverlayScale.Value / 100.0, 2);
+        _config.OverlayOpacity = Math.Round(SliderOverlayOpacity.Value / 100.0, 2);
+        _config.OverlayEdgeMargin = Math.Round(SliderOverlayMargin.Value, 1);
+        _config.OverlayBannerDurationMs = (int)Math.Round(SliderOverlayBannerDuration.Value);
         _config.StickDeadzonePercent = (int)SliderDeadzone.Value;
         _config.TriggerThresholdPercent = (int)SliderTrigger.Value;
 
+        TxtOverlayScalePct.Text = $"{(int)Math.Round(_config.OverlayScale * 100.0)}%";
+        TxtOverlayOpacityPct.Text = $"{(int)Math.Round(_config.OverlayOpacity * 100.0)}%";
+        TxtOverlayMarginPx.Text = $"{(int)Math.Round(_config.OverlayEdgeMargin)} px";
+        TxtOverlayBannerSec.Text = $"{_config.OverlayBannerDurationMs / 1000.0:0.0}s";
         TxtDeadzonePct.Text = $"{_config.StickDeadzonePercent}%";
         TxtTriggerPct.Text = $"{_config.TriggerThresholdPercent}%";
 
         _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
+        _overlay.ApplyAppearance(_config);
         _runner.UpdateConfig(_config);
         ScheduleAutoSave();
     }
@@ -986,6 +1020,51 @@ public partial class MainWindow : Window
     {
         if (!_overlay.IsVisible) _overlay.Show();
         _overlay.TogglePositionUnlockMode();
+    }
+
+    private void BtnPreviewOverlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_overlay.IsVisible) _overlay.Show();
+        _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
+        _overlay.ApplyAppearance(_config);
+
+        var snap = _runner.LatestSnapshot;
+        int playerNum = snap?.ActivePlayerNumber ?? 1;
+        string playerName = snap?.ActivePlayerName ?? _config.Players[0].EffectiveName;
+
+        if (_config.OverlayShowHandoffBanner)
+        {
+            _overlay.ShowBatonHandoffToast(playerNum, playerName);
+        }
+        else
+        {
+            _overlay.ShowToast(new OverlayToastEvent(
+                $"悬浮窗外观预览 · 缩放 {(int)Math.Round(_config.OverlayScale * 100)}%",
+                OverlayToastTone.Info,
+                _config.OverlayBannerDurationMs));
+        }
+    }
+
+    private void BtnResetOverlayAppearance_Click(object sender, RoutedEventArgs e)
+    {
+        _config.OverlayScale = 1.0;
+        _config.OverlayOpacity = 0.95;
+        _config.OverlayEdgeMargin = 18.0;
+        _config.OverlayShowModeTag = true;
+        _config.OverlayShowHandoffBanner = true;
+        _config.OverlayBannerDurationMs = 2800;
+
+        ApplyConfigToUi(_config);
+        _overlay.ConfigureVisibility(_config.OverlayEnabled, _config.OverlayAlwaysShowActiveBadge);
+        _overlay.ApplyAppearance(_config);
+        _runner.UpdateConfig(_config);
+        ScheduleAutoSave();
+
+        if (_config.OverlayEnabled)
+        {
+            if (!_overlay.IsVisible) _overlay.Show();
+            _overlay.ShowToast(new OverlayToastEvent("已恢复悬浮窗默认外观", OverlayToastTone.Success, 1300));
+        }
     }
 
     // ==================== DRIVER & HIDHIDE 1-CLICK PROTECTION ====================

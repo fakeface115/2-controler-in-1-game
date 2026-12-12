@@ -107,4 +107,97 @@ public class MergerConfigStoreTests
         Assert.Equal("1P", cfg.Players[0].EffectiveName);
         Assert.True(cfg.Players[0].Enabled); // Guarantees at least 1 player enabled
     }
+
+    [Fact]
+    public void OverlayAppearanceFields_PersistAcrossReload_AndClampInNormalize()
+    {
+        string path = CreateTempConfigPath();
+        try
+        {
+            var store = new MergerConfigStore(path);
+            var env = store.Load();
+            var active = MergerConfigStore.GetActiveProfile(env);
+
+            active.Config.OverlayScale = 1.45;
+            active.Config.OverlayOpacity = 0.65;
+            active.Config.OverlayEdgeMargin = 42.0;
+            active.Config.OverlayShowModeTag = false;
+            active.Config.OverlayShowHandoffBanner = false;
+            active.Config.OverlayBannerDurationMs = 4400;
+
+            MergerConfigStore.UpsertProfile(env, active.Name, active.Config, setActive: true);
+            store.Save(env);
+
+            var reloaded = new MergerConfigStore(path).Load();
+            var cfg = MergerConfigStore.GetActiveProfile(reloaded).Config;
+
+            Assert.Equal(1.45, cfg.OverlayScale, 2);
+            Assert.Equal(0.65, cfg.OverlayOpacity, 2);
+            Assert.Equal(42.0, cfg.OverlayEdgeMargin, 1);
+            Assert.False(cfg.OverlayShowModeTag);
+            Assert.False(cfg.OverlayShowHandoffBanner);
+            Assert.Equal(4400, cfg.OverlayBannerDurationMs);
+
+            // Out-of-range values are clamped safely
+            cfg.OverlayScale = 3.5;
+            cfg.OverlayOpacity = 0.05;
+            cfg.OverlayEdgeMargin = -12.0;
+            cfg.OverlayBannerDurationMs = 9000;
+            MergerConfigStore.NormalizeConfig(cfg);
+
+            Assert.Equal(1.80, cfg.OverlayScale, 2);
+            Assert.Equal(0.30, cfg.OverlayOpacity, 2);
+            Assert.Equal(0.0, cfg.OverlayEdgeMargin, 1);
+            Assert.Equal(6000, cfg.OverlayBannerDurationMs);
+        }
+        finally
+        {
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_LegacyJsonWithoutOverlayAppearanceFields_UsesCleanDefaults()
+    {
+        string path = CreateTempConfigPath();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            const string legacyJson = """
+            {
+              "SchemaVersion": 1,
+              "ActiveProfileName": "旧版配置",
+              "Profiles": [
+                {
+                  "Name": "旧版配置",
+                  "Config": {
+                    "Mode": 0,
+                    "OverlayEnabled": true,
+                    "OverlayAnchor": 0
+                  }
+                }
+              ]
+            }
+            """;
+            File.WriteAllText(path, legacyJson);
+
+            var env = new MergerConfigStore(path).Load();
+            var cfg = MergerConfigStore.GetActiveProfile(env).Config;
+
+            Assert.Equal(1.0, cfg.OverlayScale, 2);
+            Assert.Equal(0.95, cfg.OverlayOpacity, 2);
+            Assert.Equal(18.0, cfg.OverlayEdgeMargin, 1);
+            Assert.True(cfg.OverlayShowModeTag);
+            Assert.True(cfg.OverlayShowHandoffBanner);
+            Assert.Equal(2800, cfg.OverlayBannerDurationMs);
+        }
+        finally
+        {
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
 }

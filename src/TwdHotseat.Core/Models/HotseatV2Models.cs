@@ -77,6 +77,12 @@ public sealed class MergerConfig
     public OverlayAnchor OverlayAnchor { get; set; } = OverlayAnchor.TopCenter;
     public double OverlayCustomLeft { get; set; } = -1;
     public double OverlayCustomTop { get; set; } = -1;
+    public double OverlayScale { get; set; } = 1.0;
+    public double OverlayOpacity { get; set; } = 0.95;
+    public double OverlayEdgeMargin { get; set; } = 18.0;
+    public bool OverlayShowModeTag { get; set; } = true;
+    public bool OverlayShowHandoffBanner { get; set; } = true;
+    public int OverlayBannerDurationMs { get; set; } = 2800;
 
     public List<PlayerSlotConfig> Players { get; set; } = CreateDefaultPlayers();
 

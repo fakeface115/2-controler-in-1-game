@@ -42,6 +42,9 @@
                     HorizontalAlignment="Center"
                     Margin="8"
                     IsHitTestVisible="False">
+            <StackPanel.LayoutTransform>
+                <ScaleTransform x:Name="OverlayScaleTransform" ScaleX="1" ScaleY="1" />
+            </StackPanel.LayoutTransform>
 
             <!-- State 1: Ultra-Slim Idle Dynamic Island (Always-on low-distraction turn badge) -->
             <Border x:Name="ActiveTurnPill"
@@ -68,7 +71,7 @@
                                FontFamily="Microsoft YaHei UI, Segoe UI"
                                FontSize="11"
                                VerticalAlignment="Center" />
-                    <Border Background="#18FFFFFF" CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <Border x:Name="ActiveTurnModeBadge" Background="#18FFFFFF" CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
                         <TextBlock x:Name="TxtActiveTurnMode"
                                    Text="剧情热座"
                                    Foreground="#D4D4D8"

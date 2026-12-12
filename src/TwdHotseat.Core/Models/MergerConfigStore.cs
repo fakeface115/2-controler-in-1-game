@@ -253,6 +253,19 @@ public sealed class MergerConfigStore
         cfg.StickDeadzonePercent = Math.Clamp(cfg.StickDeadzonePercent, 0, 35);
         cfg.TriggerThresholdPercent = Math.Clamp(cfg.TriggerThresholdPercent, 0, 50);
 
+        cfg.OverlayScale = double.IsNaN(cfg.OverlayScale) || double.IsInfinity(cfg.OverlayScale) || cfg.OverlayScale <= 0
+            ? 1.0
+            : Math.Clamp(Math.Round(cfg.OverlayScale, 2), 0.75, 1.80);
+        cfg.OverlayOpacity = double.IsNaN(cfg.OverlayOpacity) || double.IsInfinity(cfg.OverlayOpacity) || cfg.OverlayOpacity <= 0
+            ? 0.95
+            : Math.Clamp(Math.Round(cfg.OverlayOpacity, 2), 0.30, 1.00);
+        cfg.OverlayEdgeMargin = double.IsNaN(cfg.OverlayEdgeMargin) || double.IsInfinity(cfg.OverlayEdgeMargin)
+            ? 18.0
+            : Math.Clamp(Math.Round(cfg.OverlayEdgeMargin, 1), 0.0, 80.0);
+        cfg.OverlayBannerDurationMs = cfg.OverlayBannerDurationMs <= 0
+            ? 2800
+            : Math.Clamp(cfg.OverlayBannerDurationMs, 1000, 6000);
+
         cfg.Players ??= MergerConfig.CreateDefaultPlayers();
         var byNum = cfg.Players
             .Where(p => p is not null && p.PlayerNumber is >= 1 and <= MergerConfig.MaxPhysicalPlayers)

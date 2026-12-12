@@ -771,10 +771,82 @@
                                 </Grid>
                             </Border>
 
-                            <!-- Tier 3: 悬浮窗低频偏好 -->
-                            <Expander Style="{StaticResource LinearExpander}" Header="悬浮窗细节与调试流水" IsExpanded="False" Margin="0,0,0,22">
+                            <!-- Tier 3: 悬浮窗缩放、透明度与细节自定义 -->
+                            <Expander Style="{StaticResource LinearExpander}" Header="悬浮窗大小缩放与细节自定义" IsExpanded="True" Margin="0,0,0,22">
                                 <StackPanel>
                                     <Grid Margin="0,4,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="210" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="58" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="悬浮窗缩放 / 字体大小" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
+                                            <TextBlock Text="等比缩放胶囊、投票条与字体" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <Slider x:Name="SliderOverlayScale" Grid.Column="1" Minimum="75" Maximum="180" Value="100" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingsControl_Changed" />
+                                        <TextBlock x:Name="TxtOverlayScalePct" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="100%" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="210" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="58" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="整体不透明度" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
+                                            <TextBlock Text="调节悬浮窗主体透明度（拖动框不受影响）" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <Slider x:Name="SliderOverlayOpacity" Grid.Column="1" Minimum="30" Maximum="100" Value="95" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingsControl_Changed" />
+                                        <TextBlock x:Name="TxtOverlayOpacityPct" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="95%" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="210" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="58" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="贴边安全距离" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
+                                            <TextBlock Text="距离屏幕边缘或顶部的留白像素" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <Slider x:Name="SliderOverlayMargin" Grid.Column="1" Minimum="0" Maximum="80" Value="18" TickFrequency="2" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingsControl_Changed" />
+                                        <TextBlock x:Name="TxtOverlayMarginPx" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="18 px" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="210" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="58" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="横幅停留时长" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
+                                            <TextBlock Text="交棒大横幅在屏幕上的停留时间" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <Slider x:Name="SliderOverlayBannerDuration" Grid.Column="1" Minimum="1000" Maximum="6000" Value="2800" TickFrequency="200" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingsControl_Changed" />
+                                        <TextBlock x:Name="TxtOverlayBannerSec" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="2.8s" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
+                                    </Grid>
+
+                                    <Grid Margin="0,2,0,12">
+                                        <StackPanel HorizontalAlignment="Left">
+                                            <TextBlock Text="显示模式标签" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
+                                            <TextBlock Text="常驻胶囊右侧显示当前玩法标签（如“剧情热座”）" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="ChkOverlayModeTag" HorizontalAlignment="Right" Style="{StaticResource LinearToggleSwitch}" IsChecked="True" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,12">
+                                        <StackPanel HorizontalAlignment="Left">
+                                            <TextBlock Text="交棒大横幅提醒" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
+                                            <TextBlock Text="切换控场玩家时弹出高对比度接棒唤醒横幅" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="ChkOverlayHandoffBanner" HorizontalAlignment="Right" Style="{StaticResource LinearToggleSwitch}" IsChecked="True" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,12">
                                         <StackPanel HorizontalAlignment="Left">
                                             <TextBlock Text="空闲时在角落常驻微小控场标" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
                                             <TextBlock Text="方便确认当前轮到谁操作，关闭则仅在事件触发时出现" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0" />
@@ -782,13 +854,18 @@
                                         <CheckBox x:Name="ChkOverlayIdleBadge" HorizontalAlignment="Right" Style="{StaticResource LinearToggleSwitch}" IsChecked="True" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
                                     </Grid>
 
-                                    <Grid>
+                                    <Grid Margin="0,0,0,14">
                                         <StackPanel HorizontalAlignment="Left">
                                             <TextBlock Text="调试按键流水气泡" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" />
                                             <TextBlock Text="屏幕角落实时显示玩家触发的每一次按键记录" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0" />
                                         </StackPanel>
                                         <CheckBox x:Name="ChkKeystrokeFeed" HorizontalAlignment="Right" Style="{StaticResource LinearToggleSwitch}" IsChecked="False" Checked="SettingsControl_Changed" Unchecked="SettingsControl_Changed" />
                                     </Grid>
+
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button x:Name="BtnResetOverlayAppearance" Style="{StaticResource SecondaryButton}" Content="恢复默认外观" Margin="0,0,8,0" Click="BtnResetOverlayAppearance_Click" />
+                                        <Button x:Name="BtnPreviewOverlay" Style="{StaticResource SecondaryButton}" Content="预览效果" Click="BtnPreviewOverlay_Click" />
+                                    </StackPanel>
                                 </StackPanel>
                             </Expander>
 

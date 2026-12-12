@@ -19,7 +19,6 @@ public partial class OverlayWindow : Window
     private const int WsExToolWindow = 0x80;
     private const int WsExNoActivate = 0x08000000;
     private const int GwlExStyle = -20;
-    private const double EdgeMargin = 18.0;
     private const double ProgressBarWidth = 300.0;
 
     [DllImport("user32.dll")]
@@ -58,6 +57,12 @@ public partial class OverlayWindow : Window
     private OverlayAnchor _anchor = OverlayAnchor.TopCenter;
     private double _lastCustomLeft = -1;
     private double _lastCustomTop = -1;
+    private double _overlayScale = 1.0;
+    private double _overlayOpacity = 0.95;
+    private double _edgeMargin = 18.0;
+    private bool _showModeTag = true;
+    private bool _showHandoffBanner = true;
+    private int _bannerDurationMs = 2800;
 
     public event Action<double, double>? CustomPositionCommitted;
 
@@ -85,6 +90,71 @@ public partial class OverlayWindow : Window
             if (IsLoaded)
                 ApplyAnchorPosition(_anchor, _lastCustomLeft, _lastCustomTop);
         };
+
+        Closed += (_, _) => _pruneTimer.Stop();
+    }
+
+    public void ApplyAppearance(HotseatConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ApplyAppearanceCore(
+            config.OverlayScale,
+            config.OverlayOpacity,
+            config.OverlayEdgeMargin,
+            config.OverlayShowModeTag,
+            config.OverlayShowHandoffBanner,
+            config.OverlayBannerDurationMs);
+    }
+
+    public void ApplyAppearance(MergerConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ApplyAppearanceCore(
+            config.OverlayScale,
+            config.OverlayOpacity,
+            config.OverlayEdgeMargin,
+            config.OverlayShowModeTag,
+            config.OverlayShowHandoffBanner,
+            config.OverlayBannerDurationMs);
+    }
+
+    private void ApplyAppearanceCore(
+        double scale,
+        double opacity,
+        double edgeMargin,
+        bool showModeTag,
+        bool showHandoffBanner,
+        int bannerDurationMs)
+    {
+        _overlayScale = double.IsNaN(scale) || double.IsInfinity(scale) || scale <= 0
+            ? 1.0
+            : Math.Clamp(scale, 0.75, 1.80);
+        _overlayOpacity = double.IsNaN(opacity) || double.IsInfinity(opacity) || opacity <= 0
+            ? 0.95
+            : Math.Clamp(opacity, 0.30, 1.00);
+        _edgeMargin = double.IsNaN(edgeMargin) || double.IsInfinity(edgeMargin)
+            ? 18.0
+            : Math.Clamp(edgeMargin, 0.0, 80.0);
+        _showModeTag = showModeTag;
+        _showHandoffBanner = showHandoffBanner;
+        _bannerDurationMs = bannerDurationMs <= 0 ? 2800 : Math.Clamp(bannerDurationMs, 1000, 6000);
+
+        OverlayScaleTransform.ScaleX = _overlayScale;
+        OverlayScaleTransform.ScaleY = _overlayScale;
+        MaxWidth = Math.Max(420.0, 420.0 * _overlayScale);
+        AnchorContainer.Opacity = _overlayOpacity;
+        ActiveTurnModeBadge.Visibility = _showModeTag ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!_showHandoffBanner && _wakeBannerActive)
+        {
+            _wakeBannerActive = false;
+            HandoffWakeBanner.BeginAnimation(OpacityProperty, null);
+            HandoffWakeBanner.Visibility = Visibility.Collapsed;
+            RefreshIdlePillVisibility();
+        }
+
+        UpdateLayout();
+        ApplyAnchorPosition(_anchor, _lastCustomLeft, _lastCustomTop);
     }
 
     public void ConfigureVisibility(bool overlayEnabled, bool alwaysShowActiveBadge)
@@ -139,22 +209,22 @@ public partial class OverlayWindow : Window
         {
             case OverlayAnchor.TopCenter:
                 Left = area.Left + (area.Width - w) / 2.0;
-                Top = area.Top + 12.0;
+                Top = area.Top + _edgeMargin;
                 SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Center);
                 break;
             case OverlayAnchor.TopLeft:
-                Left = area.Left + EdgeMargin;
-                Top = area.Top + EdgeMargin;
+                Left = area.Left + _edgeMargin;
+                Top = area.Top + _edgeMargin;
                 SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Left);
                 break;
             case OverlayAnchor.TopRight:
-                Left = area.Right - w - EdgeMargin;
-                Top = area.Top + EdgeMargin;
+                Left = area.Right - w - _edgeMargin;
+                Top = area.Top + _edgeMargin;
                 SetStackAlignment(VerticalAlignment.Top, HorizontalAlignment.Right);
                 break;
             case OverlayAnchor.BottomLeft:
-                Left = area.Left + EdgeMargin;
-                Top = area.Bottom - h - EdgeMargin;
+                Left = area.Left + _edgeMargin;
+                Top = area.Bottom - h - _edgeMargin;
                 SetStackAlignment(VerticalAlignment.Bottom, HorizontalAlignment.Left);
                 break;
             case OverlayAnchor.Custom when customLeft >= 0 && customTop >= 0:
@@ -164,8 +234,8 @@ public partial class OverlayWindow : Window
                 break;
             case OverlayAnchor.BottomRight:
             default:
-                Left = area.Right - w - EdgeMargin;
-                Top = area.Bottom - h - EdgeMargin;
+                Left = area.Right - w - _edgeMargin;
+                Top = area.Bottom - h - _edgeMargin;
                 SetStackAlignment(VerticalAlignment.Bottom, HorizontalAlignment.Right);
                 break;
         }
@@ -230,9 +300,12 @@ public partial class OverlayWindow : Window
         EnsurePruneTimerRunning();
     }
 
-    // High-Contrast Baton Handoff Wake-Up Banner (2.8s pulse to wake up distracted players)
+    // High-Contrast Baton Handoff Wake-Up Banner (configurable duration to wake up distracted players)
     public void ShowBatonHandoffToast(int newActivePlayerNumber, string? playerName = null)
     {
+        if (!_showHandoffBanner)
+            return;
+
         string display = string.IsNullOrWhiteSpace(playerName) ? $"{newActivePlayerNumber}P" : TrimLabel(playerName, 12);
         var color = GetMorandiPlayerColor(newActivePlayerNumber);
         var brush = new SolidColorBrush(color);
@@ -249,7 +322,7 @@ public partial class OverlayWindow : Window
 
         HandoffWakeBanner.Visibility = Visibility.Visible;
         _wakeBannerActive = true;
-        _wakeBannerExpiresAtMs = _clock.ElapsedMilliseconds + 2800;
+        _wakeBannerExpiresAtMs = _clock.ElapsedMilliseconds + _bannerDurationMs;
         RefreshIdlePillVisibility();
 
         // Entrance slide + attention double-pulse synced with double haptic tap
